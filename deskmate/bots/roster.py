@@ -18,11 +18,12 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
 # 首选排序：熟面孔在前，其他入群人设按名字排在后面。这里只是展示顺序，不是准入名单。
+# 注意：编剧/主编流水线人设（如 outline-writer/plot-architect/screenwriter/script-reviewer、
+# editor-in-chief）听命于主编，不属于半山书院独立专家好友池。
 BOT_ORDER: tuple[str, ...] = (
     "historian", "lit-editor", "brainstormer", "proofreader", "reader",
     "publisher", "adaptation", "genre",
-    "character", "editor", "outline", "outline-writer", "plot", "plot-architect",
-    "screenwriter", "script-reviewer",
+    "character", "editor", "outline", "plot",
 )
 
 
