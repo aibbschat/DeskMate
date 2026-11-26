@@ -169,6 +169,11 @@ def run_producers_all(base_dir: Optional[Path] = None, *, exclude: tuple = ("clo
         import deskmate.proactivity.health_producers  # noqa: F401
     except Exception:  # noqa: BLE001
         pass
+    # 跨边任务单（与 nanoMuse 共用 shared-agents/tasks）：同样在 import 时登记
+    try:
+        import deskmate.proactivity.handoff_producer  # noqa: F401
+    except Exception:  # noqa: BLE001
+        pass
     n = 0
     for src in list(PRODUCERS.keys()):
         if src in exclude:

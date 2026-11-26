@@ -589,6 +589,17 @@ def build_engine(
     if root_list and not any(_is_within(spill_dir, r.path) for r in root_list):
         root_list.append(RootDir(path=spill_dir, writable=False, label="tool-output"))
 
+    # 与 nanoMuse 的共享文件夹（两张卡片 + tasks/）：有她才挂上，没有就当这套功能没开。
+    # 可写，因为做完要把结果写回同一张卡；只放开这一个目录，别的照旧拒绝。
+    try:
+        from deskmate.proactivity.handoff_cards import shared_root
+
+        shared = shared_root()
+        if shared.is_dir() and not any(_is_within(shared, r.path) for r in root_list):
+            root_list.append(RootDir(path=shared, writable=True, label="shared-agents"))
+    except Exception:  # noqa: BLE001  共享区不该阻断正常的会话
+        pass
+
     workspace_trusted = bool(ws and WorkspaceTrustStore().is_trusted(ws))
     config = load_config(ws, workspace_trusted=workspace_trusted)
     # Effective governance/sandbox values: explicit overrides (UI settings) win over
