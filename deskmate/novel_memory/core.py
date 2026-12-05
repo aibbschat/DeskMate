@@ -49,6 +49,9 @@ __all__ = [
     "bible_file_paths",
     "iter_text_files",
     "keyword_recall",
+    # workspace 记忆端口（宿主注入；默认回落 coworker.memory）
+    "configure_memory_store",
+    "CoworkerMemoryStore",
     # 稿件修订回顾（版本快照 + diff，对标 Hermes 的"改了哪几处"）
     "list_revisions",
     "what_changed",
@@ -1249,14 +1252,64 @@ def upsert_bible_from_text(
 
 
 def _db_path() -> Path:
-    return Path(
-        os.environ.get("COWORKER_DB")
-        or os.path.expanduser("~/.config/coworker/coworker.db")
-    ).expanduser()
+    explicit = os.environ.get("COWORKER_DB")
+    if explicit:
+        return Path(explicit).expanduser()
+    # 单一真相源：与 SecretStore 同一个状态目录（尊重 COWORKER_STATE_DIR 沙箱）。
+    from deskmate.memory.llm import state_dir
+
+    return state_dir() / "coworker.db"
 
 
 def _workspace_key() -> str:
     return os.environ.get("COWORKER_WORKSPACE_KEY", "deskmate-novel")
+
+
+# ---------------------------------------------------------------------------
+# workspace 记忆端口（脑核解耦：core 不直接认识 coworker.memory）
+# ---------------------------------------------------------------------------
+
+_MEMORY_STORE_FACTORY = None  # 由 configure_memory_store() 注入；None = 回落 coworker
+
+
+def configure_memory_store(factory) -> None:
+    """注入 workspace 记忆存储工厂（独立进程/脑核用）；``None`` = 回落 coworker。
+
+    factory 形状：``factory(db_path) -> store``，store 需实现
+    ``list_items(workspace)`` / ``add(content, *, key, workspace)`` /
+    ``update(item_id, content)`` / ``close()``。
+    注入后 ``inject_bible`` 不再 import ``coworker.memory``。
+    """
+    global _MEMORY_STORE_FACTORY
+    _MEMORY_STORE_FACTORY = factory
+
+
+class CoworkerMemoryStore:
+    """默认实现：OpenWorker 的 ``SQLiteMemoryStore``（scope=WORKSPACE）。"""
+
+    def __init__(self, db: Path) -> None:
+        from coworker.memory import Scope, SQLiteMemoryStore
+
+        self._scope = Scope.WORKSPACE
+        self._store = SQLiteMemoryStore(str(db))
+
+    def list_items(self, workspace: str):
+        return self._store.list(scope=self._scope, workspace=workspace)
+
+    def add(self, content: str, *, key: str, workspace: str) -> None:
+        self._store.add(content, scope=self._scope, key=key, workspace=workspace)
+
+    def update(self, item_id, content: str) -> None:
+        self._store.update(item_id, content)
+
+    def close(self) -> None:
+        self._store.close()
+
+
+def _workspace_memory_store(db: Path):
+    if _MEMORY_STORE_FACTORY is not None:
+        return _MEMORY_STORE_FACTORY(db)
+    return CoworkerMemoryStore(db)
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -1284,8 +1337,9 @@ def _atomic_write_text(path: Path, content: str) -> None:
 def inject_bible(folder: str, docs: dict[str, str]) -> int:
     """把四份圣经写入 <folder>/.deskmate/ 并 upsert 为 OpenWorker workspace 记忆。返回写入条数。
 
-    使用 ``coworker.memory.SQLiteMemoryStore`` API 写入，而非裸 SQL -- 这样 coworker
-    schema 变更时（加字段、改表名）不会静默失败。
+    workspace 记忆走 ``_workspace_memory_store``（可注入端口）；默认实现用
+    ``coworker.memory.SQLiteMemoryStore``，而非裸 SQL -- 这样 coworker schema
+    变更时（加字段、改表名）不会静默失败。
     """
     root = _bible_root(folder)
     bible_dir = root / _BIBLE_DIR
@@ -1298,18 +1352,11 @@ def inject_bible(folder: str, docs: dict[str, str]) -> int:
     ws = str(root)
     db = _db_path()
 
-    # 延迟导入：仅在真正写入时加载 coworker.memory，避免循环依赖
-    from coworker.memory import SQLiteMemoryStore, Scope
-
-    store = SQLiteMemoryStore(db)
+    store = _workspace_memory_store(db)
 
     # 取出当前 workspace 下所有记忆，按 key 去重做 upsert
-    from coworker.memory.base import MemoryItem
-
-    existing_items: list[MemoryItem] = store.list(scope=Scope.WORKSPACE, workspace=ws)
-    key_to_item: dict[str, MemoryItem] = {
-        item.key: item for item in existing_items if item.key
-    }
+    existing_items = store.list_items(ws)
+    key_to_item = {item.key: item for item in existing_items if item.key}
 
     written = 0
     for tag, _fname in _BIBLE_FILES.items():
@@ -1321,7 +1368,7 @@ def inject_bible(folder: str, docs: dict[str, str]) -> int:
         if existing:
             store.update(existing.id, content)
         else:
-            store.add(content, scope=Scope.WORKSPACE, key=key, workspace=ws)
+            store.add(content, key=key, workspace=ws)
         written += 1
     store.close()
     return written

@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 DENY = ("coworker", "fastapi", "uvicorn", "starlette", "mcp")
 
@@ -53,6 +55,19 @@ def test_novel_memory_is_lazy():
     """惰性 ``__init__``：叶子模块 import 不再拖 Web 栈。"""
     assert _loaded_denied("deskmate.novel_memory") == ""
     assert _loaded_denied("deskmate.memory.llm") == ""
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "deskmate.novel_memory.core",
+        "deskmate.memory.llm",
+        "deskmate.llm_channels",
+    ],
+)
+def test_p0_modules_have_no_host_deps(module):
+    """P0「脑靠壳」清单：这些模块 import 时不得出现 denylist（传递闭包）。"""
+    assert _loaded_denied(module) == ""
 
 
 def test_configure_can_replace_every_coworker_hook():
