@@ -189,6 +189,12 @@ PROFILE=xiaojie-headless scripts/run_xiaojie_dsh.sh "回答两个字：收到"  
 
 ### 验收后的决定（2026-12-05）
 
+- **落地路径**：main 是当前分支的祖先（多 1259 个提交，含整条开发线），合并 = 一次性发布整条开发线
+  ⇒ 不动 main，脑核留在 `feat/xiaojie-brain-dsh`（已推 backup）。
+- **brain-review 进内建 MCP**：`coworker/mcp/builtin.py` 新增 `brain-review`
+  （`deskmate.mcp.review_server`，stdio，requires_approval=False）⇒ 小桔在**现有运行时**
+  就能用审校能力，不依赖 DSH。
+
 - **章节来源**：`--book` 继续走 manuscripts JSON（写作流水线真相源）；覆盖率标注复用
   `perception.file_reader.coverage_note`。`read_chapter` 是任意文件的通用通道，不混用。
 - **引文横幅**：核验结论放在正文最前面（`render_markdown` 第一段），文末保留明细。

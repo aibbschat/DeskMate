@@ -37,6 +37,9 @@ BUILTIN_SERVERS: dict[str, dict[str, Any]] = {
     "deskmate-memory": {"module": "deskmate.memory.server", "requires_approval": False},
     "deskmate-proactivity": {"module": "deskmate.proactivity.server", "requires_approval": False},
     "deskmate-skills": {"module": "deskmate.skills.server", "requires_approval": False},
+    # 2026-12-05：脑核审校（读章带覆盖率、引文机械核验）。包装在 brain/ 之外，
+    # 工具是 async + to_thread，长审校不堵 MCP server。
+    "brain-review": {"module": "deskmate.mcp.review_server", "requires_approval": False},
     # 2026-11-20：接 export_docx（唯一不依赖 GUI pid、零 token 的创作落地能力）。
     # 该 server 现在只暴露这一个工具，persona 侧也钉死到它。
     "openworker-roundtable": {
