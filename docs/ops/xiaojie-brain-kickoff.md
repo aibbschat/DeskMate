@@ -122,6 +122,7 @@ PYTHONPATH=$PWD .venv/bin/python -m deskmate.brain.review --book <id> --chapters
 | 编排单测 | `tests/test_brain_review.py` | 选章 / 圣经注入 / Markdown |
 | 通道端口 | `deskmate/llm_channels.py` | 两处函数内 `coworker.secrets` 改走 `memory.llm.state_dir()` / `secret_store()` |
 | 记忆端口 | `deskmate/novel_memory/core.py` | `configure_memory_store()` 注入；`inject_bible` 不再直接 import `coworker.memory`；`_db_path()` 走 canonical 状态目录 |
+| 意志肌肉 | `deskmate/growth/modulation.py` | 5 个 `modulate_*` 的纯核心 + 快照；12 条 golden，现有 will/growth 测试全过 |
 
 ### 执行中发现的坑（都已修）
 

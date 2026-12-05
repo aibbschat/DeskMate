@@ -14,7 +14,17 @@ from pathlib import Path
 from typing import Optional
 
 from . import badges as badge_registry
+from . import modulation
 from .badges import BadgeContext, BadgeDef
+from .modulation import (
+    EMPATHY_BUDGET_MAX,
+    EMPATHY_BUDGET_MIN,
+    MATCH_PROFICIENCY_WEIGHT,
+    TRUST_THRESHOLD_SPAN,
+    WillSignals,
+    WillThresholds,
+    clamp,
+)
 from .state import BACKFILLED_MARK, GrowthState, SkillProficiency, load_state, save_state
 
 logger = logging.getLogger(__name__)
@@ -104,9 +114,6 @@ PROFICIENCY_USES_TARGET = 20        # 使用 20 次接近熟练上限
 PROFICIENCY_RECENCY_DAYS = 30       # 超过 30 天未用开始生疏
 PROFICIENCY_RECENCY_DECAY = 0.85    # 生疏衰减系数
 
-# 熟练度对匹配排序的权重（±20%）
-MATCH_PROFICIENCY_WEIGHT = 0.4      # (proficiency - 0.5) * WEIGHT → [-0.2, +0.2]
-
 # 事件 XP（成长值）
 XP_SKILL_CREATED = 10
 XP_SKILL_USED = 2
@@ -142,24 +149,12 @@ EMPATHY_CORRECTED = -1.5
 
 XP_CREATION_APPROVED = 4
 
-# 记忆预算调制：默契度 0-100 → 倍率 [0.9, 1.3]
-EMPATHY_BUDGET_MIN = 0.9
-EMPATHY_BUDGET_MAX = 1.3
-
 # 活力（照顾循环）：被使用消耗、随时间缓慢恢复。
 # 旧参数（消耗 1.0 / 每 tick 恢复 0.2）下，后台心跳每 ~5 分钟恢复一次、远快于
 # 偶发的消耗，导致活力几乎恒定顶在 100，看起来像「写死的常量」。新参数让消耗更
 # 明显、恢复更克制，活力才会随真实使用上下浮动。
 VITALITY_DECAY_PER_USE = 2.0       # 每次被使用（技能/建议/记忆）消耗
 VITALITY_RECOVER_PER_TICK = 0.1    # 每次 proactive tick（约 5 分钟）恢复
-
-# proactive 阈值调制：信任感 0-1 → 偏移 [-0.08, +0.08]
-TRUST_THRESHOLD_SPAN = 0.08
-
-
-def clamp(v: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, v))
-
 
 def _now_iso() -> str:
     """当前 UTC 时间（秒精度 ISO 串），用作勋章解锁时间戳。"""
@@ -306,137 +301,84 @@ class GrowthEngine:
     # 行为调制参数（真实后果）
     # ------------------------------------------------------------------
 
-    def modulate_skill_ranking(self, match_score: float, skill_name: str) -> float:
-        """技能匹配排序调制：熟练度对分数加权（±20%）。
+    def _will_context(self) -> tuple[WillSignals, WillThresholds]:
+        """读 will 快照（IO 外壳）。kill switch / 空画像 / 异常 → 全默认（fail-open）。"""
+        try:
+            from deskmate.will.digest import get_digest
+            from deskmate.will.settings import WillSettings, load_will_settings
 
-        熟练度高的技能更容易被选中 → 越用越顺手 → 效果更好 → 熟练度再升。
-        """
-        prof = self.get_proficiency(skill_name)
-        factor = 1.0 + (prof - 0.5) * MATCH_PROFICIENCY_WEIGHT
-        return match_score * factor
+            bd = str(self.base_dir) if self.base_dir else None
+            settings = load_will_settings(base_dir=bd)
+            if not settings.enabled:
+                return WillSignals(), WillThresholds()
+            d = get_digest(base_dir=bd)
+            if not d.available:
+                return WillSignals(), WillThresholds()
+            # 阈值可能只配了部分键（设置区/测试），缺的用默认值补齐——
+            # 不能整份 KeyError 掉，否则一行 will 调制都不生效。
+            th = {**WillSettings().thresholds, **(settings.thresholds or {})}
+            return (
+                WillSignals(
+                    available=True,
+                    open_gap_count=d.open_gap_count,
+                    stance_count=d.stance_count,
+                    has_value_signal=d.has_value_signal,
+                    recent_emotion=d.recent_emotion,
+                    stances=tuple(c for _, c, _ in d.top_stances),
+                ),
+                WillThresholds(
+                    cognitive_threshold_delta_neg=th["cognitive_threshold_delta_neg"],
+                    cognitive_threshold_delta_pos=th["cognitive_threshold_delta_pos"],
+                    memory_budget_ratio=th["memory_budget_ratio"],
+                    emotional_proactive_frequency_max=th["emotional_proactive_frequency_max"],
+                    tone_prompt_max_len=th["tone_prompt_max_len"],
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            return WillSignals(), WillThresholds()
+
+    def modulate_skill_ranking(self, match_score: float, skill_name: str) -> float:
+        """技能匹配排序调制：熟练度对分数加权（±20%）。纯核心见 modulation.skill_ranking。"""
+        return modulation.skill_ranking(match_score, self.get_proficiency(skill_name))
 
     def modulate_proactive_threshold(self, base_threshold: float) -> float:
-        """proactive 置信度阈值调制：信任感越高 → 阈值越低 → 更敢主动。
+        """proactive 置信度阈值调制（信任感 + 认知把握度）。
 
-        trust_controls_proactive=False 时**只关掉 trust 这一项偏移**，
-        意志层（认知缺口 / 高置信立场）的调制仍然生效。
-
-        信任感 >0.5 → 阈值下调（更主动）；<0.5 → 阈值上调（更克制）。
-
-        意志层增量（W2b-1）：认知把握度叠加。
-        - 存在 open gap（盲区）→ 阈值上调，知道自己不知道就先别瞎主动
-        - 高置信立场（≥0.7 active）≥3 条 → 阈值下调，更敢主动
-        阈值来自 will_settings，可在设置区调。空画像 → 只看 trust（现状）。
+        纯核见 ``modulation.proactive_threshold``：trust_controls 只关 trust 那一项，
+        不短路意志层；阈值来自 will_settings，可在设置区调。
         """
-        # ⚠ 2026-09-22：门控只该关掉 **trust 那一项**偏移，不能短路整个函数。
-        # 原写法是 `if not ...: return base_threshold` —— 会把下面的意志层调制
-        # 一起跳过，于是「关掉信任调制」实际变成「关掉全部阈值调制」，
-        # 与该开关的字面语义（信任感是否调制阈值）不符。
-        if self.state.trust_controls_proactive:
-            offset = (self.state.trust - 0.5) * (2 * TRUST_THRESHOLD_SPAN)
-        else:
-            offset = 0.0
-        result = base_threshold - offset
-        try:
-            from deskmate.will.digest import get_digest
-            from deskmate.will.settings import load_will_settings
-
-            bd = str(self.base_dir) if self.base_dir else None
-            settings = load_will_settings(base_dir=bd)
-            if settings.enabled:
-                d = get_digest(base_dir=bd)
-                if d.available:
-                    if d.open_gap_count > 0:
-                        result += settings.thresholds["cognitive_threshold_delta_neg"]
-                    if d.stance_count >= 3:
-                        result -= settings.thresholds["cognitive_threshold_delta_pos"]
-        except Exception:
-            pass  # fail-open
-        return clamp(result, 0.0, 1.0)
+        signals, thresholds = self._will_context()
+        return modulation.proactive_threshold(
+            base_threshold,
+            self.state.trust,
+            self.state.trust_controls_proactive,
+            signals,
+            thresholds,
+        )
 
     def modulate_memory_budget(self, base_budget: int) -> int:
-        """记忆注入预算调制：默契度越高 → 注入越多（记忆匹配更准，AI 更懂你）。
-
-        意志层增量（W2b-2）：认知有价值观权衡信号 → 预算 ×ratio，
-        给模型多一点"决断材料"。总数仍受 MEMORY_CONTEXT_MAX_CHARS 限制，
-        不挤占其它层。阈值来自 will_settings。空画像 → 只看 empathy（现状）。
-        """
-        ratio = EMPATHY_BUDGET_MIN + (self.state.empathy / 100.0) * (EMPATHY_BUDGET_MAX - EMPATHY_BUDGET_MIN)
-        result = int(base_budget * ratio)
-        try:
-            from deskmate.will.digest import get_digest
-            from deskmate.will.settings import load_will_settings
-
-            bd = str(self.base_dir) if self.base_dir else None
-            settings = load_will_settings(base_dir=bd)
-            if settings.enabled:
-                d = get_digest(base_dir=bd)
-                if d.available and d.has_value_signal:
-                    result = int(result * settings.thresholds["memory_budget_ratio"])
-        except Exception:
-            pass  # fail-open
-        return result
+        """记忆注入预算调制：默契度越高注入越多；有价值观信号再 ×ratio。"""
+        signals, thresholds = self._will_context()
+        return modulation.memory_budget(base_budget, self.state.empathy, signals, thresholds)
 
     def modulate_proactive_frequency(self, base_interval_sec: float) -> float:
-        """proactive 心跳间隔调制：活力低 → 间隔拉长（累了不打扰）。
-
-        意志层增量（W2a）：今日情绪为压力/低落/忙碌 → 进一步拉长间隔
-        （"我赶稿时她不烦我"）。阈值来自 will_settings，可在设置区调。
-        空画像 / kill switch / 异常 → 完全保持现状。
-        """
-        vitality = self.state.vitality
-        # 活力 100 → 间隔 *0.85；活力 0 → 间隔 *1.6
-        ratio = 1.6 - (vitality / 100.0) * 0.75
-        result = base_interval_sec * ratio
-        try:
-            from deskmate.will.digest import get_digest
-            from deskmate.will.settings import load_will_settings
-
-            bd = str(self.base_dir) if self.base_dir else None
-            settings = load_will_settings(base_dir=bd)
-            if settings.enabled:
-                d = get_digest(base_dir=bd)
-                if d.available and d.recent_emotion in ("压力大", "低落", "忙碌"):
-                    result *= settings.thresholds["emotional_proactive_frequency_max"]
-        except Exception:
-            pass  # fail-open：不影响原逻辑
-        return result
+        """proactive 心跳间隔调制：活力低 → 拉长；今日压力/低落/忙碌 → 再拉长。"""
+        signals, thresholds = self._will_context()
+        return modulation.proactive_frequency(
+            base_interval_sec, self.state.vitality, signals, thresholds
+        )
 
     def modulate_tone_prompt(self) -> str:
-        """关系真实状态（注入主聊天上下文；只给事实，不给表达方式）。
-
-        2026-11-20 按萧哥拍板「只留真实状态」重写：亲密度数值与关系阶段名
-        是事实，will 的「他表达过：…」是用户亲口立场的转述；**不出现任何
-        "语气应该怎样"的演出指令**——表达类模板/映射表是项目红线
-        （真实优先 v2：系统只给真实状态，不给表达方式）。
+        """关系真实状态（只给事实，不给表达方式）。
 
         亲密度 < 10 → 空串；空画像 / will kill switch / 异常 → 不追加，fail-open。
+        纯核见 ``modulation.tone_prompt``（11-20 拍板：不出现任何语气/表达指令）。
         """
-        intimacy = self.state.intimacy
-        if intimacy < 10:
+        if self.state.intimacy < 10:
             return ""
         _, stage_name = self.bond_stage_from_depth(self.state.bond_depth)
-        base = f"关系状态：亲密度 {int(intimacy)}（{stage_name}）。"
-
-        # 意志层增量：高置信立场 → 追加用户表达过的偏好
-        try:
-            from deskmate.will.digest import get_digest
-            from deskmate.will.settings import load_will_settings
-
-            bd = str(self.base_dir) if self.base_dir else None
-            settings = load_will_settings(base_dir=bd)
-            if settings.enabled:
-                d = get_digest(base_dir=bd)
-                if d.available and len(d.top_stances) >= 2:
-                    snippet = "；".join(c for _, c, _ in d.top_stances[:2])
-                    max_len = int(settings.thresholds["tone_prompt_max_len"])
-                    if len(snippet) > max_len:
-                        snippet = snippet[:max_len] + "…"
-                    if snippet:
-                        base = base + f" 他表达过：{snippet}。"
-        except Exception:
-            pass  # fail-open
-        return base
+        signals, thresholds = self._will_context()
+        return modulation.tone_prompt(self.state.intimacy, stage_name, signals, thresholds)
 
     # ------------------------------------------------------------------
     # 关系深度 / 阶段（8.2 长跑设计：数值封顶后仍可进化）
