@@ -207,6 +207,29 @@ workspace, connected tools — and leave the free-text answer available so the u
 type their own direction). A picked option is a clear brief: start on it. Keep it short \
 and skip all of this when the user already gave you a task."""
 
+# 往返次数是端到端耗时的主要乘数（实测 41/43 轮只发一个工具调用，见
+# docs/brainstorm/rounds/2026-12-05-迁大脑底座候选DSH核验.md 的 D5 修正）。
+# 引擎侧已支持同一批并发执行低风险工具（engine.py `_parallel_safe` + gather），
+# 缺的是「让模型知道可以一次发多个」。只写行为约束，不写输出格式。
+_BATCHING_GUIDANCE = """\
+Batching: when a task needs several independent pieces of information (list, read, \
+search, grep), issue those tool calls in the SAME turn instead of one per turn — the \
+runtime runs low-risk calls concurrently, and every extra turn costs a full model round \
+trip. Batch only calls that don't depend on another call's result; never batch writes, \
+shell commands, or anything that needs approval."""
+
+
+def _compose_static_instructions(agent: Any) -> str:
+    """会话不变的指令前缀（人设 + 三条行为纪律）。
+
+    顺序即缓存前缀：人设与纪律在最前且逐轮不变，动态内容（环境、记忆、上下文块）
+    一律追加在它们后面，别把变量插到这段之前。
+    """
+    return (
+        f"{agent.system_prompt}\n\n{_NARRATION_GUIDANCE}\n\n"
+        f"{_FIRST_CONTACT_GUIDANCE}\n\n{_BATCHING_GUIDANCE}"
+    )
+
 
 def _enabled_connector_tools(secrets: SecretStore) -> tuple[set[str], set[str]]:
     connectors = {c["name"]: c for c in connector_list(secrets)}
@@ -757,7 +780,7 @@ def build_engine(
     if wake_store is not None and session_id and agent.scheduling:
         registry.register_all(selfwake_tools(wake_store, session_id))
 
-    instructions = f"{agent.system_prompt}\n\n{_NARRATION_GUIDANCE}\n\n{_FIRST_CONTACT_GUIDANCE}"
+    instructions = _compose_static_instructions(agent)
     # 2026-11-09 红线段：小桔记忆/技能/@召唤只属于 companion 与基础 agent。
     # 定义在这里而非后面，因为系统 prompt 的拼装（技能索引）发生得更早，必须复用
     # 同一个判定；统一走 deskmate_memory_allowed，避免「只拦 hook」留下旁路。
