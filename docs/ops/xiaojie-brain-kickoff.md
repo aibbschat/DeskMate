@@ -161,6 +161,9 @@ PROFILE=xiaojie-headless scripts/run_xiaojie_dsh.sh "回答两个字：收到"  
   审校期间（同步 LLM 调用，数分钟）整个 server 无法应答，探测 60s 超时后条目整体不激活
   （日志：`Version negotiation probe timed out after 60000ms`）。工具已改为
   `async` + `asyncio.to_thread`；实测审校进行中并发 probe 仍在 **32ms** 内完成连接。
+- **审校已能从 MCP 客户端端到端返回**：用 `@modelcontextprotocol/client`（auto 协商）
+  调 `brain_review_book(book="夜不收：绝命救援", chapters="1")`，拿到完整的结构化 JSON
+  （summary / analysis / issues）。此前一次调用挂起是 provider 在通道间重试，不是协议问题。
 
 
 
