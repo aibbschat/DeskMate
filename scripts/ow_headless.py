@@ -8,8 +8,14 @@
 
     python scripts/ow_headless.py --workspace . "读 out/task-corpus 下三章并找出矛盾"
 
-沙箱：默认用 ~/.cache/xiaojie-lab 的 COWORKER_STATE_DIR / DESKMATE_DIR
-（密钥软链、熔断与账本隔离），可用 --state-dir 覆盖。
+沙箱（2026-12-05 验收后加固）：
+
+- 状态目录**必须**在 ~/.cache/xiaojie-lab 下，否则直接拒绝运行。此前用
+  ``setdefault``，外层若已设 COWORKER_STATE_DIR / DESKMATE_DIR，基线会悄悄读写
+  真实生产目录；而 DESKMATE_DIR 里的 manuscripts 又是指向真实书稿的软链，
+  写穿一次就是生产事故。
+- 引擎默认开 macOS seatbelt（``sandbox_enabled=True``）：shell 只能写工作区，
+  网络放开（模型调用需要）。``--no-sandbox`` 只给「已确认在一次性环境里」时用。
 """
 from __future__ import annotations
 
@@ -31,12 +37,26 @@ def main() -> int:
     ap.add_argument("--workspace", default=str(ROOT))
     ap.add_argument("--model", default="")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-sandbox", action="store_true", help="仅限一次性环境")
     args = ap.parse_args()
 
-    lab = Path.home() / ".cache" / "xiaojie-lab"
+    lab = (Path.home() / ".cache" / "xiaojie-lab").resolve()
     os.environ.setdefault("COWORKER_STATE_DIR", str(lab / "coworker"))
     os.environ.setdefault("DESKMATE_DIR", str(lab / "deskmate"))
     os.environ.setdefault("OPENWORKER_LAB", "1")
+
+    def _guarded(name: str) -> Path:
+        raw = os.environ.get(name, "")
+        resolved = Path(raw).expanduser().resolve()
+        if not str(resolved).startswith(str(lab) + os.sep):
+            raise SystemExit(
+                f"拒绝运行：{name}={resolved} 不在实验沙箱 {lab} 下。"
+                "这会把基线跑进生产目录；先 unset 或用沙箱值。"
+            )
+        return resolved
+
+    _guarded("COWORKER_STATE_DIR")
+    _guarded("DESKMATE_DIR")
 
     from coworker.agent import build_code_engine
     from coworker.config import load_config
@@ -63,6 +83,8 @@ def main() -> int:
         provider=provider,
         memory_off=True,
         session_id=f"bench-{int(time.time())}",
+        sandbox_enabled=not args.no_sandbox,
+        sandbox_network=True,
     )
 
     async def run() -> dict:

@@ -209,11 +209,35 @@ def review_book(
 
 
 def render_markdown(report: dict) -> str:
-    """把 ``review_book`` 的结构化结果渲染成可提交的 Markdown。"""
+    """把 ``review_book`` 的结构化结果渲染成可提交的 Markdown。
+
+    核验结论放在**最前面**（投递正文先亮结论，再给细节）：引用正文未见原句时，
+    读者第一眼就该知道，而不是翻到文末才发现。
+    """
     lines: list[str] = [f"# 审校：{report.get('book', '')}", ""]
     if report.get("error"):
         lines.append(f"> {report['error']}")
         return "\n".join(lines) + "\n"
+
+    stats = report.get("citations") or {}
+    unverified = [
+        str(it.get("excerpt", ""))
+        for item in report.get("results", [])
+        for it in (item.get("issues") or [])
+        if it.get("verified") is False
+    ]
+    if stats:
+        if stats.get("unverified"):
+            lines.append(
+                f"> ⚠ 引文核验：{stats.get('unverified', 0)} 处引文正文未见原句"
+                "（已在下文就地标注，不得当作已写事实引用）。"
+            )
+        else:
+            lines.append(
+                f"> 引文核验：{stats.get('total', 0)} 条可核引文全部逐字命中"
+                f"（过短未核 {stats.get('unverifiable', 0)} 条）。"
+            )
+        lines.append("")
 
     cov = report.get("coverage") or {}
     if cov:
@@ -225,7 +249,6 @@ def render_markdown(report: dict) -> str:
         )
         lines.append("")
 
-    unverified: list[str] = []
     for item in report.get("results", []):
         lines.append(f"## {item.get('title', '（无标题）')}")
         lines.append("")
@@ -244,19 +267,16 @@ def render_markdown(report: dict) -> str:
             lines.append("### 问题")
             for it in issues:
                 mark = "（正文未见原句）" if it.get("verified") is False else ""
-                if mark:
-                    unverified.append(str(it.get("excerpt", "")))
                 lines.append(
                     f"- **{it.get('type', '其他')}**：「{it.get('excerpt', '')}」{mark}"
                     f"{(' — ' + it['comment']) if it.get('comment') else ''}"
                 )
             lines.append("")
 
-    stats = report.get("citations") or {}
     if stats:
         lines += [
             "---",
-            "### 引文核验（机械比对）",
+            "### 引文核验明细（机械比对）",
             "",
             f"共 {stats.get('total', 0)} 条可核引文：命中 {stats.get('found', 0)}，"
             f"未见 {stats.get('unverified', 0)}，过短未核 {stats.get('unverifiable', 0)}。",

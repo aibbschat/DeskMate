@@ -1,0 +1,13 @@
+[
+  {
+    "mode": "dsh",
+    "seconds": 552.0,
+    "exit": 0,
+    "tool_round_trips": 2,
+    "final_chars": 1927,
+    "errors": [],
+    "stderr_tail": [
+      "已写入 /Users/xiaocheng/.dsh/profiles/xiaojie-headless/generated.model.patch.yml（provider=opencode-go model=minimax-m3.1-flash base=https://opencode.ai/inference/go/openai/v1）"
+    ]
+  }
+]

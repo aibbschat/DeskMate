@@ -10,6 +10,7 @@ denylist 覆盖**传递闭包**：``deskmate/novel_memory/__init__.py`` 曾经
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,17 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DENY = ("coworker", "fastapi", "uvicorn", "starlette", "mcp")
+
+def _clean_env() -> dict:
+    """子进程环境：显式 PYTHONPATH=ROOT，避免继承外层（别的代码树/别的 venv）。
+
+    全量回归时外层 pytest 可能带着别的 PYTHONPATH，子进程会 import 到另一棵树，
+    守卫就会以看似无关的报错炸掉。
+    """
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PYTHONPATH"] = str(ROOT)
+    return env
+
 
 _PROBE = """
 import sys
@@ -94,6 +106,7 @@ print(",".join(bad))
     out = subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(ROOT),
+        env=_clean_env(),
         capture_output=True,
         text=True,
         check=True,
@@ -145,6 +158,7 @@ print(",".join(bad))
     out = subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(ROOT),
+        env=_clean_env(),
         capture_output=True,
         text=True,
         check=True,

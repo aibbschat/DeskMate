@@ -223,3 +223,24 @@ def test_chat_with_budget_retries_once_on_empty(monkeypatch):
     monkeypatch.setattr(R, "chat", fake)
     assert R._chat_with_budget("s", "u") == "ok"
     assert calls == [4000, 12000]
+
+
+def test_citation_banner_leads_the_body():
+    """核验结论必须最先出现，不能翻到文末才看到。"""
+    reviewer = _ExcerptReviewer("李如松在碧蹄馆外勒马")  # 改写 → 未见
+    report = review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["1"]
+    )
+    md = render_markdown(report)
+    banner = md.index("引文核验：1 处引文正文未见原句")
+    assert banner < md.index("> 覆盖率")
+    assert banner < md.index("## 第一章：碧蹄馆")
+
+
+def test_citation_banner_reports_all_verified():
+    reviewer = _ExcerptReviewer("李如在碧蹄馆外勒马")
+    report = review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["1"]
+    )
+    md = render_markdown(report)
+    assert "全部逐字命中" in md.splitlines()[2]

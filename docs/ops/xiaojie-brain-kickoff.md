@@ -187,6 +187,23 @@ PROFILE=xiaojie-headless scripts/run_xiaojie_dsh.sh "回答两个字：收到"  
    审校在 `active_model_is_reasoning()` 时传 `reasoning_effort: low`。
 
 
+### 验收后的决定（2026-12-05）
+
+- **章节来源**：`--book` 继续走 manuscripts JSON（写作流水线真相源）；覆盖率标注复用
+  `perception.file_reader.coverage_note`。`read_chapter` 是任意文件的通用通道，不混用。
+- **引文横幅**：核验结论放在正文最前面（`render_markdown` 第一段），文末保留明细。
+- **直接 `dsh --profile xiaojie`**：无法环境隔离全局 AGENTS.md；overlay 用
+  `system-prompt.personaSuffix` 声明「其他助手人格不属于本部署」，实测回答「小桔」。
+  完整隔离只在 `run_xiaojie_dsh.sh` 下保证。
+- **`novel_memory/core.py` 的 `reasoning_effort="low"`**：基线既有行为（只对推理模型带，
+  且 400 时自动剥掉重试），**本轮不动**。它和审校那次不同：有失败兜底、且是记忆抽取的
+  独立预算问题，要改另开任务并做抽取质量对照。
+- **`growth.json`**：不处置。它是迁移到 `deskmate.db` 之后的 legacy 文件，真相源是 DB
+  里的 `growth` blob（实测 intimacy=100/empathy=98）；旁边的一堆 `.bak-*.gz` 也原样保留，
+  删用户数据没有任何收益。
+- **`ow_headless.py` 沙箱**：加固为「状态目录必须在 `~/.cache/xiaojie-lab` 下，否则拒绝运行」
+  + 默认开启 macOS seatbelt（网络放开）。此前 `setdefault` 会沿用外层生产目录。
+
 ### 回归
 
 ```

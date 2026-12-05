@@ -1,0 +1,10 @@
+[
+  {
+    "mode": "cli",
+    "seconds": 216.2,
+    "exit": 0,
+    "tool_round_trips": 0,
+    "output": "/Users/xiaocheng/workspace/openworker-brain/out/bench-cli-0.md",
+    "stderr_tail": []
+  }
+]

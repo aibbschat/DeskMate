@@ -17,8 +17,15 @@
 
 | 日期 | 路径 | 用时 | 工具往返 | 结果 |
 |---|---|---:|---:|---|
-| 2026-12-05 | CLI（现路径） | 164.1s | 0（进程内函数） | exit 0，产出审校 Markdown |
-| 2026-12-05 | DSH + MCP | 188.1s | 2 | exit 0，产出审校 Markdown |
+| 2026-12-05 #1 | CLI（现路径） | 164.1s | 0（进程内函数） | exit 0，产出审校 Markdown |
+| 2026-12-05 #1 | DSH + MCP | 188.1s | 2 | exit 0，产出审校 Markdown |
+| 2026-12-05 #2 | CLI（现路径） | 216.2s | 0（进程内函数） | exit 0，重跑入库 |
+| 2026-12-05 #2 | DSH + MCP | 552.0s | 2 | exit 0，重跑入库 |
+
+两次重复方向一致（DSH 不快），但绝对值波动很大（DSH 188s → 552s），说明 n=1 不可靠，
+provider 通道拥塞会主导 wall clock。原始数据已入库：`docs/ops/data/bench-cli.json`、
+`bench-dsh.json`（黄金闭环），`bench-ow-multitool.json`、`bench-dsh-multitool.json.gz`
+（多工具任务事件流）。
 
 ### 多工具任务（判据 A）
 
@@ -39,13 +46,13 @@
 同一任务 wall clock 却从 729s 降到 298s（−59%）⇒ 收益来自每次调用的往返延迟，而不是减少轮数。
 n=1，两边 agent 的自我核验深度不同（DSH 多读了构思笔记和史料库），措辞不作质量判定。
 
-原始数据：`out/bench-cli.json`、`out/bench-dsh.json`、`out/bench-ow-multitool.json`、
-`out/bench-dsh-multitool.json`（未入库）。
+原始数据：`docs/ops/data/`（已入库）。
 
 ## 暂定结论（n=1，不作最终判定）
 
-- **判据 B（黄金闭环 wall clock 下降 ≥20%）不满足**：DSH 188.1s vs CLI 164.1s（+15%）。
-  1–2 轮闭环里主要成本是一次 LLM 调用，DSH 额外付出规划与工具往返。
+- **判据 B（黄金闭环 wall clock 下降 ≥20%）不满足**：两次重复 DSH 都更慢
+  （+15% 与 +155%）。1–2 轮闭环里主要成本是一次 LLM 调用，DSH 额外付出规划与工具往返；
+  第二次的更大差距主要来自通道拥塞，不宜全归因于载体。
 - **判据 A（多工具任务往返 ≤1/2）不满足**：DSH 20 个工具 step vs 现路径 18 次调用。
   但同一任务 wall clock −59%，说明 DSH 的收益在单次往返延迟而非轮数。
 - 两条判据都不过 ⇒ 按方案 §6：脑核、端口、契约测试保留；DSH profile/适配层归档，

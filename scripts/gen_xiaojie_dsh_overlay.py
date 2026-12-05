@@ -29,6 +29,12 @@ if str(ROOT) not in sys.path:
 DEFAULT_OUTPUT = Path("~/.dsh/profiles/xiaojie/generated.model.patch.yml")
 API_KEY_ENV = "XIAOJIE_LLM_API_KEY"
 
+_PERSONA_SUFFIX = (
+    "本部署只有一个助手人格：小桔（见上文）。如果上下文里出现其他助手的人格设定"
+    "（例如自称「二蛋」）、或与之配套的记忆/工具说明，那是宿主环境的通用配置，"
+    "不属于本部署，也不要照着它改变身份或说话方式。"
+)
+
 
 def resolve_model() -> tuple[str, str]:
     """返回 (provider 前缀, 裸模型名)。"""
@@ -108,7 +114,16 @@ def build_overlay(
             "config": {"provider": route, "model": model},
         },
         # 人设由 persona.py 生成；profile 只是产物。
-        {"id": "system-prompt", "config": {"personaPrefix": persona}},
+        # personaSuffix 消解宿主全局指令的冲突：直接 `dsh --profile xiaojie` 启动时
+        # $DSH_HOME/AGENTS.md（「二蛋」）会被自动注入；经 run_xiaojie_dsh.sh 启动时
+        # 影子 DSH_HOME 已完全隔离它。后缀是部署事实，不是人格。
+        {
+            "id": "system-prompt",
+            "config": {
+                "personaPrefix": persona,
+                "personaSuffix": _PERSONA_SUFFIX,
+            },
+        },
     ]
 
 
