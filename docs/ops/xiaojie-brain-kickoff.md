@@ -21,18 +21,31 @@ ln -sfn ~/.config/coworker/prefs.json  "$X/coworker/prefs.json"
 ln -sfn ~/.config/coworker/secrets.json "$X/coworker/secrets.json"
 export COWORKER_STATE_DIR="$X/coworker" DESKMATE_DIR="$X/deskmate"
 
-# DSH 独立档
+# DSH 独立档（已建：~/.dsh/profiles/xiaojie，来自 web 模板）
 ~/.npm-global/bin/dsh --profile xiaojie --from-default-profile web --dump-config >/dev/null
 ~/.npm-global/bin/dsh --profile xiaojie --dump-config | head
+
+# MCP client 插件必须按 dsh 的精确版本装：registry 的 latest 是旧的 0.0.1-rc.1，
+# 会被 dsh 0.2.1-rc.2 以「不兼容」拒绝。
+# pnpm 不在 PATH 时，用一个 corepack 垫片，不动全局环境：
+mkdir -p ~/.cache/xiaojie-lab/bin
+printf '#!/bin/sh\nexec corepack pnpm "$@"\n' > ~/.cache/xiaojie-lab/bin/pnpm && chmod +x ~/.cache/xiaojie-lab/bin/pnpm
+PATH=~/.cache/xiaojie-lab/bin:$PATH ~/.npm-global/bin/dsh plugin --profile xiaojie add @deepseek-ai/dsh-mcp-client@0.2.1-rc.2
 ```
 
 ### 端口登记（实验用非默认值）
 
-| 服务 | 端口 | 启动 |
-|---|---|---|
-| novel-memory | 18094 | `.venv/bin/python -m deskmate.novel_memory.server --transport streamable-http --port 18094` |
-| perception | 18093 | `.venv/bin/python -m deskmate.perception.server --transport streamable-http --port 18093` |
-| brain-review | 18095 | `.venv/bin/python -m deskmate.mcp.review_server --transport streamable-http --port 18095` |
+| 服务 | 端口 | MCP URL | 启动 |
+|---|---|---|---|
+| novel-memory | 18094 | `http://127.0.0.1:18094/mcp` | `.venv/bin/python -m deskmate.novel_memory.server --transport streamable-http --port 18094` |
+| perception | 18093 | `http://127.0.0.1:18093/mcp` | `.venv/bin/python -m deskmate.perception.server --transport streamable-http --port 18093` |
+| brain-review | 18095 | `http://127.0.0.1:18095/mcp` | `.venv/bin/python -m deskmate.mcp.review_server --transport streamable-http --port 18095` |
+
+端点是 **`/mcp`**，不是 `/streamable-http`：`FastMCP.run(transport="streamable-http")` 的
+`mount_path` 参数只在 SSE 生效（看源码：`run_streamable_http_async` 不接受 mount_path）。
+`--port` 也必须显式写进 `settings.port` —— FastMCP 默认绑 8000，2026-12-05 实测
+三个 server 的 `--port` 原本只是打印、uvicorn 仍监听 8000。两处都已在代码里修。
+
 
 探活用 `nc -z 127.0.0.1 <port>`；MCP 端点对裸 GET 返回 4xx，不能拿 200 判断。
 
@@ -115,6 +128,19 @@ PYTHONPATH=$PWD .venv/bin/python -m deskmate.brain.review --book <id> --chapters
 2. **`_creds_for` 里还留着函数内 `from coworker.secrets import SecretStore`**，惰性化后这行是死代码，却会在真实调用时把 coworker 拉回来。已删。
 3. **`load_manuscript` 用 `_safe_name` 洗书名**（`：` → `_`），但磁盘上的历史书稿是按原名落的（`夜不收：绝命救援.json`）⇒ 官方 API 找不到、静默返回 `None`，表现为「书稿不存在」。`ManuscriptStore` 已加「原始文件名兜底」。
 4. **沙箱软链踩坑**：`mkdir -p $X/deskmate` 之后再 `ln -s ... $X/deskmate/manuscripts`，链接会落进已存在的目录里，变成 `manuscripts/manuscripts`。要先 `rm -rf` 再 `ln -sfn`。
+5. **MCP 的 `--port` 是装饰品**：三个 server 都打印「listening on port 18xxx」，但 FastMCP 默认绑 8000（实测 uvicorn 监听 8000）。修法：`mcp.settings.port = args.port`。
+6. **`mount_path` 对 streamable-http 无效**：端点固定是 `/mcp`（源码里 `run_streamable_http_async` 不接受 mount_path）。profile 里配 `/streamable-http` 会得到 `SdkHttpError: Error POSTing to endpoint: Not Found`。
+7. **`dsh plugin add` 会装错版本**：registry 的 `latest` 是 `0.0.1-rc.1`，被 dsh 0.2.1-rc.2 以 peer 不兼容拒绝；必须显式 `@0.2.1-rc.2`。另外它需要 `pnpm`，非交互 shell 没有 → 用 corepack 垫片。
+8. **profile patch 的语义**：无 `insert` 的条目只能**改已存在的 id**，新增条目必须写 `- insert: [...]`；写错不会报错退出，只留一行 warning（`--dump-config` 可验证）。
+
+### DSH 载体已接通的证据（2026-12-05）
+
+`~/.dsh/profiles/xiaojie`（web 模板）与 `xiaojie-headless`（headless 模板）都加了三个
+MCP 条目。把 `failOnStartupError` 设为 `true`、用假 `DEEPSEEK_API_KEY` 启动，
+boot 只在最后报 LLM 鉴权失败；三个 server 的日志里都出现
+`Processing request of type ListToolsRequest` ⇒ **MCP 连接与工具同步成功**。
+（LLM 侧仍缺 DSH 的 provider 凭据，属于下一步「模型读 prefs.json」适配器。）
+
 
 ### 真实章节跑通情况（阻塞点）
 
