@@ -139,22 +139,38 @@ PYTHONPATH=$PWD .venv/bin/python -m deskmate.brain.review --book <id> --chapters
 MCP 条目。把 `failOnStartupError` 设为 `true`、用假 `DEEPSEEK_API_KEY` 启动，
 boot 只在最后报 LLM 鉴权失败；三个 server 的日志里都出现
 `Processing request of type ListToolsRequest` ⇒ **MCP 连接与工具同步成功**。
-（LLM 侧仍缺 DSH 的 provider 凭据，属于下一步「模型读 prefs.json」适配器。）
 
+**模型层也接通了**（不再需要假 key）：
 
-### 真实章节跑通情况（阻塞点）
-
-`python -m deskmate.brain.review --book "夜不收：绝命救援" --chapters 1` 已跑通**整条链路**
-（沙箱 → `ManuscriptStore` → 7,107 字真实章节 → `chat()` → 落盘），但 provider 返回：
-
-```
-403 permission_error 403001
-The package is disabled or you do not have invocation permission.
-套餐包被禁用或无调用权限，请前往控制台查看套餐包状态。
+```bash
+scripts/run_xiaojie_dsh.sh                 # web
+PROFILE=xiaojie-headless scripts/run_xiaojie_dsh.sh "回答两个字：收到"   # → 收到
 ```
 
-也就是说：**编排无问题，模型通道被停用**。`out/review-baseline.md` 保留了这次失败输出作为证据；
-等 provider 恢复后重跑同一条命令即可得到真实基线，不需要改代码。
+- `scripts/gen_xiaojie_dsh_overlay.py` 从 `prefs.json:default_model` + `SecretStore`
+  生成 `generated.model.patch.yml`（provider 路由、baseURL、模型、descriptor 的默认头）。
+- 密钥**不落盘**：overlay 只写 `apiKeyEnv: XIAOJIE_LLM_API_KEY`，启动脚本运行时从
+  `SecretStore` 导出。
+- 端到端实跑：headless agent 自己发现 brain-review 的 MCP 握手超时后，改为直连同一个
+  server 完成审校并产出 `out/review-ch1.md`。**MCP 原生调用仍有一个坑**：如果 server
+  正在重启，`dsh-mcp-client` 的版本协商探测 60s 超时会令该条目整体不激活
+  （日志：`Version negotiation probe timed out after 60000ms`）；server 稳定运行时可连。
+
+
+
+### 真实章节跑通情况
+
+`python -m deskmate.brain.review --book "夜不收：绝命救援" --chapters 1` 已跑通**整条链路并产出基线**
+（沙箱 → `ManuscriptStore` → 7,107 字真实章节 → `chat()` → `out/review-baseline.md`）。
+
+中间修掉两个「不报错但结果为空」的问题：
+
+1. **`memory.llm` 没带 descriptor 的默认请求头**：opencode-go 要求诚实 UA + `x-opencode-session`，
+   裸调返回 400 `MissingSessionID`。新增 `_provider_headers(provider)`（复用 descriptor.build 的头），
+   `chat()` / `chat_stream()` / `chat_memory()` 的 client 都带上。
+2. **推理模型把 `max_tokens` 全花在 reasoning 上**：minimax-m3.1-flash 一次 4000 token 全是 reasoning、
+   content 为空。`chat()` 新增 `extra_body`（不支持的通道遇 `BadRequestError` 自动剥掉重试），
+   审校在 `active_model_is_reasoning()` 时传 `reasoning_effort: low`。
 
 
 ### 回归
