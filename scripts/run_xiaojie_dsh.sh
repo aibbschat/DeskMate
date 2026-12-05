@@ -15,7 +15,7 @@ PROFILE="${PROFILE:-xiaojie}"
 DSH="${DSH:-$HOME/.npm-global/bin/dsh}"
 OVERLAY="$HOME/.dsh/profiles/${PROFILE}/generated.model.patch.yml"
 
-"$PY" scripts/gen_xiaojie_dsh_overlay.py --output "$OVERLAY"
+"$PY" scripts/gen_xiaojie_dsh_overlay.py --output "$OVERLAY" >&2
 
 # 密钥从 canonical SecretStore 读出，只进入本进程环境。
 export XIAOJIE_LLM_API_KEY="$("$PY" - <<'PY'
