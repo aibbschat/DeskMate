@@ -52,6 +52,92 @@ def _select_chapters(chapters: list[dict], wanted: Optional[Iterable]) -> list[d
     return picked
 
 
+def _chapter_pairs(chapters: list[dict]) -> list[tuple[str, str]]:
+    return [
+        (str(c.get("title") or f"第{c.get('idx', '?')}章"), str(c.get("text") or ""))
+        for c in chapters
+    ]
+
+
+def _prompt_text(
+    pairs: list[tuple[str, str]],
+    index: int,
+    *,
+    max_chars: int,
+) -> tuple[str, bool]:
+    """返回 (带覆盖率标注的正文, 是否截断)。截断必须显式，不许静默。"""
+    from deskmate.perception.file_reader import coverage_note
+
+    title, full = pairs[index]
+    partial = bool(max_chars and len(full) > max_chars)
+    body = full[:max_chars] if partial else full
+
+    if partial and len(pairs) <= 1:
+        note = (
+            f"【覆盖率】本稿无章节标记；本次只加载前 {max_chars:,} 字，后段未加载。\n"
+            "未加载的部分不等于书里没写：不得据此声称「正文没有」。"
+        )
+    else:
+        note = coverage_note(pairs, index, partial=partial)
+
+    if partial:
+        body += (
+            f"\n\n（本章共 {len(full):,} 字，本次只加载前 {max_chars:,} 字；"
+            "后段未加载，不得据此声称读完本章。）"
+        )
+    return f"{note}\n\n{body}", partial
+
+
+class _CiteChapter:
+    def __init__(self, label: str, start: int, end: int) -> None:
+        self.label = label
+        self.start = start
+        self.end = end
+
+
+class _CiteManuscript:
+    """给 ``deskmate.bots.citations`` 的最小稿件形状（全文，不截断）。"""
+
+    def __init__(self, text: str, chapters: tuple[_CiteChapter, ...]) -> None:
+        self.text = text
+        self.chapters = chapters
+
+
+def _cite_manuscript(chapters: list[dict]) -> _CiteManuscript:
+    parts: list[str] = []
+    spans: list[_CiteChapter] = []
+    offset = 0
+    for ch in chapters:
+        title = str(ch.get("title") or f"第{ch.get('idx', '?')}章")
+        text = str(ch.get("text") or "")
+        parts.append(text)
+        spans.append(_CiteChapter(title, offset, offset + len(text)))
+        offset += len(text) + 2  # "\n\n"
+    return _CiteManuscript("\n\n".join(parts), tuple(spans))
+
+
+def _verify_issues(results: list[dict], manuscript: _CiteManuscript) -> dict:
+    """逐条核引文：excerpt 必须是正文原句（只忽略标点空白）。"""
+    from deskmate.bots.citations import scan
+
+    stats = {"total": 0, "found": 0, "unverified": 0, "unverifiable": 0}
+    for item in results:
+        for it in item.get("issues") or []:
+            excerpt = str(it.get("excerpt") or "").strip()
+            if not excerpt:
+                continue
+            cites = scan(f"「{excerpt}」", manuscript)
+            if not cites:
+                it["verified"] = None  # 太短，机械核验不适用
+                stats["unverifiable"] += 1
+                continue
+            ok = all(c.found for c in cites)
+            it["verified"] = ok
+            stats["total"] += 1
+            stats["found" if ok else "unverified"] += 1
+    return stats
+
+
 def review_book(
     book: str,
     *,
@@ -65,6 +151,7 @@ def review_book(
     """读章 → 逐章审校，返回结构化结果（不打印、不落盘）。
 
     ``chapters`` 为 1-based 序号或标题片段；``None`` = 全书。
+    读章带覆盖率标注，超长显式截断；审校结果的引文再过机械核验。
     """
     all_chapters = store.load_chapters(book)
     if not all_chapters:
@@ -73,6 +160,9 @@ def review_book(
     selected = _select_chapters(all_chapters, chapters)
     if not selected:
         return {"book": book, "error": "所选章节均不存在", "results": []}
+
+    index_of = {id(c): i for i, c in enumerate(all_chapters)}
+    pairs = _chapter_pairs(all_chapters)
 
     bible_text = ""
     if bible_store is not None:
@@ -85,11 +175,13 @@ def review_book(
             print(f"[warn] 圣经读取失败：{exc}", file=sys.stderr)
 
     results: list[dict] = []
+    truncated: list[str] = []
     for ch in selected:
-        text = str(ch.get("text") or "")
-        if max_chars and len(text) > max_chars:
-            text = text[:max_chars]
-        title = str(ch.get("title") or f"第{ch.get('idx', '?')}章")
+        i = index_of[id(ch)]
+        title = pairs[i][0]
+        text, partial = _prompt_text(pairs, i, max_chars=max_chars)
+        if partial:
+            truncated.append(title)
         result = reviewer.review(
             title,
             text,
@@ -100,10 +192,18 @@ def review_book(
             result.setdefault("title", title)
         results.append(result)
 
+    citation_stats = _verify_issues(results, _cite_manuscript(selected))
+
     return {
         "book": book,
         "chapter_count": len(all_chapters),
-        "reviewed": [str(ch.get("title")) for ch in selected],
+        "reviewed": [pairs[index_of[id(ch)]][0] for ch in selected],
+        "coverage": {
+            "total_chapters": len(all_chapters),
+            "loaded": [pairs[index_of[id(ch)]][0] for ch in selected],
+            "truncated": truncated,
+        },
+        "citations": citation_stats,
         "results": results,
     }
 
@@ -115,6 +215,17 @@ def render_markdown(report: dict) -> str:
         lines.append(f"> {report['error']}")
         return "\n".join(lines) + "\n"
 
+    cov = report.get("coverage") or {}
+    if cov:
+        lines.append(
+            f"> 覆盖率：共 {cov.get('total_chapters', '?')} 章；本次加载 "
+            f"{'、'.join(cov.get('loaded') or []) or '（无）'}"
+            + (f"；截断：{'、'.join(cov.get('truncated') or [])}" if cov.get("truncated") else "")
+            + "。未加载的部分不等于书里没写。"
+        )
+        lines.append("")
+
+    unverified: list[str] = []
     for item in report.get("results", []):
         lines.append(f"## {item.get('title', '（无标题）')}")
         lines.append("")
@@ -132,11 +243,27 @@ def render_markdown(report: dict) -> str:
         if issues:
             lines.append("### 问题")
             for it in issues:
+                mark = "（正文未见原句）" if it.get("verified") is False else ""
+                if mark:
+                    unverified.append(str(it.get("excerpt", "")))
                 lines.append(
-                    f"- **{it.get('type', '其他')}**：「{it.get('excerpt', '')}」"
+                    f"- **{it.get('type', '其他')}**：「{it.get('excerpt', '')}」{mark}"
                     f"{(' — ' + it['comment']) if it.get('comment') else ''}"
                 )
             lines.append("")
+
+    stats = report.get("citations") or {}
+    if stats:
+        lines += [
+            "---",
+            "### 引文核验（机械比对）",
+            "",
+            f"共 {stats.get('total', 0)} 条可核引文：命中 {stats.get('found', 0)}，"
+            f"未见 {stats.get('unverified', 0)}，过短未核 {stats.get('unverifiable', 0)}。",
+        ]
+        if unverified:
+            lines.append("- 正文未见：" + "、".join(f"「{x}」" for x in unverified[:8]))
+        lines.append("")
     return "\n".join(lines)
 
 

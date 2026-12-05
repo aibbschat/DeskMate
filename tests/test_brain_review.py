@@ -5,9 +5,9 @@ from __future__ import annotations
 from deskmate.brain.review import render_markdown, review_book
 
 _CHAPTERS = [
-    {"idx": 1, "title": "第一章：碧蹄馆", "text": "正文一"},
-    {"idx": 2, "title": "第二章：夜不收", "text": "正文二"},
-    {"idx": 3, "title": "第三章：归营", "text": "正文三"},
+    {"idx": 1, "title": "第一章：碧蹄馆", "text": "李如在碧蹄馆外勒马。"},
+    {"idx": 2, "title": "第二章：夜不收", "text": "夜不收出营。"},
+    {"idx": 3, "title": "第三章：归营", "text": "大军归营。"},
 ]
 
 
@@ -92,6 +92,76 @@ def test_markdown_has_chapters_and_issues():
     assert "# 审校：碧蹄馆" in md
     assert "第一章：碧蹄馆" in md
     assert "考据存疑" in md
+
+
+class _ExcerptReviewer:
+    def __init__(self, excerpt):
+        self.excerpt = excerpt
+        self.prompts = []
+
+    def review(self, title, text, *, style_profile="", bible=""):
+        self.prompts.append(text)
+        return {
+            "title": title,
+            "summary": "",
+            "analysis": "",
+            "issues": [{"type": "史实", "excerpt": self.excerpt, "comment": ""}],
+        }
+
+
+def test_coverage_note_names_unloaded_chapters():
+    reviewer = _ExcerptReviewer("李如在碧蹄馆外勒马")
+    report = review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["2"]
+    )
+    text = reviewer.prompts[0]
+    assert "【覆盖率】本稿共 3 章" in text
+    assert "本次仅加载第 2 章" in text
+    assert "其余 2 章本次未加载" in text
+    assert report["coverage"]["loaded"] == ["第二章：夜不收"]
+
+
+def test_truncation_is_explicit_not_silent():
+    reviewer = _ExcerptReviewer("李如在碧蹄馆外勒马")
+    review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["1"], max_chars=2
+    )
+    text = reviewer.prompts[0]
+    assert "后段未加载" in text
+    assert "本章共" in text
+
+
+def test_verbatim_excerpt_verifies():
+    reviewer = _ExcerptReviewer("李如在碧蹄馆外勒马")
+    report = review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["1"]
+    )
+    issue = report["results"][0]["issues"][0]
+    assert issue["verified"] is True
+    assert report["citations"]["found"] == 1
+    assert "正文未见原句" not in render_markdown(report)
+
+
+def test_paraphrased_excerpt_is_flagged():
+    reviewer = _ExcerptReviewer("李如松在碧蹄馆外勒马")  # 多了「松」
+    report = review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["1"]
+    )
+    issue = report["results"][0]["issues"][0]
+    assert issue["verified"] is False
+    md = render_markdown(report)
+    assert "正文未见原句" in md
+    assert "引文核验" in md
+    assert report["citations"]["unverified"] == 1
+
+
+def test_short_excerpt_is_unverifiable():
+    reviewer = _ExcerptReviewer("勒马")
+    report = review_book(
+        "碧蹄馆", store=_Store(_CHAPTERS), reviewer=reviewer, chapters=["1"]
+    )
+    assert report["results"][0]["issues"][0]["verified"] is None
+    assert report["citations"]["unverifiable"] == 1
 
 
 def test_full_pipeline_with_stub_llm(tmp_path, monkeypatch):

@@ -124,6 +124,9 @@ PYTHONPATH=$PWD .venv/bin/python -m deskmate.brain.review --book <id> --chapters
 | 记忆端口 | `deskmate/novel_memory/core.py` | `configure_memory_store()` 注入；`inject_bible` 不再直接 import `coworker.memory`；`_db_path()` 走 canonical 状态目录 |
 | 意志肌肉 | `deskmate/growth/modulation.py` | 5 个 `modulate_*` 的纯核心 + 快照；12 条 golden，现有 will/growth 测试全过 |
 | P1 端口 | `deskmate/proactivity/` | `health_producers` 走 canonical 状态目录；`understanding.configure_history_search()` 注入；142 条相关测试全过 |
+| 读稿纪律 | `deskmate/brain/review.py` | 覆盖率标注 + 显式截断 + 引文过 `citations.py`（未见原句就地标注） |
+| 运行期闭包 | `tests/test_brain_zero_host_dependency.py` | 真实调用 ManuscriptStore / FolderBibleStore / ReviewChapterAdapter 后再断言 denylist |
+| 人设隔离 | `scripts/run_xiaojie_dsh.sh` | 影子 `DSH_HOME`（排除全局 AGENTS.md）+ 空 `DSH_AGENTS_HOME`；实测不再自称「二蛋」 |
 
 ### 执行中发现的坑（都已修）
 

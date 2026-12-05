@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any, Optional
 
-from deskmate.memory.llm import active_model_is_reasoning, chat, llm_available
+from deskmate.memory.llm import chat, llm_available
 from deskmate.report import (
     _extract_json,
     _as_str,
@@ -19,6 +19,18 @@ from deskmate.report import (
     _CHAPTER_MAX_CHARS,
 )
 from deskmate.writing import format_profile_for_prompt, load_manuscript
+
+
+# ---------------------------------------------------------------------------
+# LLM 调用：常规预算优先，空返回（推理模型把预算花在 reasoning 上）再加大一次
+# ---------------------------------------------------------------------------
+
+
+def _chat_with_budget(system: str, user: str, *, max_tokens: int = 4000) -> str:
+    raw = chat(system, user, temperature=0.4, max_tokens=max_tokens)
+    if not (raw or "").strip():
+        raw = chat(system, user, temperature=0.4, max_tokens=max_tokens * 3)
+    return raw
 
 
 # ---------------------------------------------------------------------------
@@ -88,11 +100,7 @@ def review_chapter(
     )
 
     try:
-        raw = chat(
-            _REVIEW_CHAPTER_SYSTEM, user_prompt, temperature=0.4, max_tokens=4000,
-            # 推理模型会把 token 全花在 reasoning 上、content 为空；压低推理预算。
-            extra_body={"reasoning_effort": "low"} if active_model_is_reasoning() else None,
-        )
+        raw = _chat_with_budget(_REVIEW_CHAPTER_SYSTEM, user_prompt)
         data = _extract_json(raw)
         if not isinstance(data, dict):
             data = {}
@@ -196,10 +204,7 @@ def generate_report(
     )
 
     try:
-        raw = chat(
-            _OVERALL_SYSTEM, user_prompt, temperature=0.4, max_tokens=4000,
-            extra_body={"reasoning_effort": "low"} if active_model_is_reasoning() else None,
-        )
+        raw = _chat_with_budget(_OVERALL_SYSTEM, user_prompt)
         data = _extract_json(raw)
         if not isinstance(data, dict):
             data = {}

@@ -99,3 +99,54 @@ print(",".join(bad))
         check=True,
     )
     assert out.stdout.strip() == ""
+
+
+def test_adapters_runtime_closure():
+    """不只测 import：真实调用适配器（读稿/圣经/审校）后再断言 denylist。
+
+    审校用 stub 顶掉 LLM，验证的是适配器运行期闭包，不是模型。
+    """
+    code = """
+import json, os, sys, tempfile
+from pathlib import Path
+
+tmp = Path(tempfile.mkdtemp())
+(tmp / "manuscripts").mkdir()
+(tmp / "manuscripts" / "t.json").write_text(
+    json.dumps({"name": "t", "chapters": [
+        {"idx": 1, "title": "第一章", "text": "李如在碧蹄馆外勒马。"}]}, ensure_ascii=False),
+    encoding="utf-8",
+)
+os.environ["DESKMATE_DIR"] = str(tmp)
+
+from deskmate.memory.llm import configure
+
+class SecretStore:
+    def get(self, key):
+        return {"api_key": "k", "base_url": "http://127.0.0.1:9/v1"}
+
+configure(secret_store=SecretStore(), state_dir=tmp, descriptor_resolver=lambda name: None)
+
+from deskmate.brain.adapters import FolderBibleStore, ManuscriptStore, ReviewChapterAdapter
+
+chapters = ManuscriptStore().load_chapters("t")
+assert chapters and chapters[0]["title"] == "第一章", chapters
+FolderBibleStore(str(tmp)).read_bible("t")
+
+import deskmate.tools.review as R
+R.llm_available = lambda: True
+R.chat = lambda *a, **k: '{"summary": "x", "analysis": "", "issues": []}'
+out = ReviewChapterAdapter().review("第一章", "李如在碧蹄馆外勒马。")
+assert out.get("summary") == "x", out
+
+bad = sorted({m.split('.')[0] for m in sys.modules} & {"coworker", "fastapi", "uvicorn", "starlette", "mcp"})
+print(",".join(bad))
+"""
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout.strip() == ""

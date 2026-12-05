@@ -311,6 +311,16 @@ def _coverage_note(
     )
 
 
+def coverage_note(
+    chapters: list[tuple[str, str]],
+    picked_index: int,
+    *,
+    partial: bool = False,
+) -> str:
+    """公开包装：一次 read_chapter 的覆盖率标注（见 ``_coverage_note``）。"""
+    return _coverage_note(chapters, picked_index, partial=partial)
+
+
 def list_chapters(path: str, max_bytes: int | None = None) -> str:
     """列出稿件的章节目录与各章字数——先看目录，再决定读哪一章。"""
     p = Path(path).expanduser().resolve()

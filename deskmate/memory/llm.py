@@ -202,19 +202,6 @@ def _model() -> str:
     return model
 
 
-_REASONING_HINTS = ("reasoner", "r1", "-flash", "thinking", "qwq", "reasoning")
-
-
-def active_model_is_reasoning() -> bool:
-    """当前主模型是否是推理模型（与 memory.llm 内既有启发式同源）。
-
-    推理模型会把 ``max_tokens`` 全部花在 reasoning 上、content 为空；
-    调用方（如审校）据此压 ``reasoning_effort`` 或加大预算。
-    """
-    m = (_model() or "").lower()
-    return any(h in m for h in _REASONING_HINTS)
-
-
 def _proxy_is_loopback() -> bool:
     """判断继承来的 HTTP(S)_PROXY 是否指向本机。
 
@@ -367,7 +354,6 @@ def chat(
     temperature: float = 0.3,
     max_tokens: int = 800,
     timeout: float = 300.0,
-    extra_body: Optional[dict] = None,
 ) -> str:
     """调用 LLM 完成一次对话，返回文本。异常向上抛出，由调用方 fail-safe 处理。
 
@@ -388,12 +374,12 @@ def chat(
     base = _breaker_base_dir()
 
     def _do(ak: str, bu: str, md: str, provider: str = "") -> str:
-        from openai import BadRequestError, OpenAI
+        from openai import OpenAI
 
         client = OpenAI(api_key=ak, base_url=bu, timeout=timeout,
                         http_client=_llm_http_client(),
                         default_headers=_provider_headers(provider) or None)
-        payload: dict = dict(
+        resp = client.chat.completions.create(
             model=md,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -402,17 +388,6 @@ def chat(
                 {"role": "user", "content": user},
             ],
         )
-        if extra_body:
-            payload["extra_body"] = extra_body
-        try:
-            resp = client.chat.completions.create(**payload)
-        except BadRequestError:
-            # 个别通道不认 extra_body（如 reasoning_effort）：剥掉原路重试一次，
-            # 别把整条通道熔断。
-            if not extra_body:
-                raise
-            payload.pop("extra_body", None)
-            resp = client.chat.completions.create(**payload)
         return (resp.choices[0].message.content or "").strip()
 
     # 候选：default_model 优先；其次付费组其余健康通道（ark→小米→hy3）。

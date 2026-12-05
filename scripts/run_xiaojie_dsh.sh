@@ -15,6 +15,24 @@ PROFILE="${PROFILE:-xiaojie}"
 DSH="${DSH:-$HOME/.npm-global/bin/dsh}"
 OVERLAY="$HOME/.dsh/profiles/${PROFILE}/generated.model.patch.yml"
 
+# 隔离全局指令与编码技能：小桔的人设只来自 persona.py。
+# - ~/.dsh/AGENTS.md 是「二蛋」的全局人格 + 灵枢说明，会在每次会话自动注入；
+# - ~/.agents/skills 是 devops/react/jest 等编码技能，对小桔是纯噪声。
+# 做法：影子 DSH_HOME（除 AGENTS.md 外全部软链回真身）+ 空 agents home，
+# 不改动任何全局文件。
+SHADOW="$HOME/.cache/xiaojie-lab/dsh-home"
+AGENTS_HOME="$HOME/.cache/xiaojie-lab/agents-home"
+mkdir -p "$SHADOW" "$AGENTS_HOME"
+for entry in "$HOME"/.dsh/* "$HOME"/.dsh/.[!.]*; do
+  [ -e "$entry" ] || continue
+  name="$(basename "$entry")"
+  [ "$name" = "AGENTS.md" ] && continue
+  [ -e "$SHADOW/$name" ] || ln -s "$entry" "$SHADOW/$name"
+done
+rm -f "$SHADOW/AGENTS.md"
+export DSH_HOME="$SHADOW"
+export DSH_AGENTS_HOME="$AGENTS_HOME"
+
 "$PY" scripts/gen_xiaojie_dsh_overlay.py --output "$OVERLAY" >&2
 
 # 密钥从 canonical SecretStore 读出，只进入本进程环境。
