@@ -208,3 +208,18 @@ def test_full_pipeline_with_stub_llm(tmp_path, monkeypatch):
     assert report["results"][0]["summary"] == "小结"
     assert "第二章：夜不收" in render_markdown(report)
 
+
+
+def test_chat_with_budget_retries_once_on_empty(monkeypatch):
+    """推理模型把预算花光时 content 为空：不调模型参数，只加大预算重试一次。"""
+    import deskmate.tools.review as R
+
+    calls = []
+
+    def fake(system, user, *, temperature, max_tokens):
+        calls.append(max_tokens)
+        return "" if len(calls) == 1 else "ok"
+
+    monkeypatch.setattr(R, "chat", fake)
+    assert R._chat_with_budget("s", "u") == "ok"
+    assert calls == [4000, 12000]
