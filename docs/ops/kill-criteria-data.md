@@ -22,9 +22,12 @@
 
 ### 多工具任务（判据 A）
 
-任务（两条路径同一提示词）：读 `out/task-corpus/ch1–3.md` 三章小说，找出互相矛盾的事实，
+任务（两条路径同一提示词）：读 `tests/fixtures/brain_multitool_corpus/ch1–3.md` 三章小说，找出互相矛盾的事实，
 按 `文件A「原文」 vs 文件B「原文」：说明` 写成 `answer.md`，必须引用原文。
 同一模型 `opencode-go:minimax-m3.1-flash`，同一沙箱，同一工作区。
+两份语料固定在 `tests/fixtures/brain_multitool_corpus/`（内含 13 处可核对矛盾）。
+注意：这一轮两条路径都只用各自的原生文件/bash 工具，MCP 器官服务未启动（任务不需要）⇒
+测的是两个 harness 的往返效率，不是 MCP 通道本身。
 
 | 日期 | 路径 | 用时 | 工具往返 | 说明 |
 |---|---|---:|---:|---|
