@@ -74,7 +74,20 @@ def resolve_provider(provider: str) -> tuple[str, dict]:
     return str(profile["base_url"]).rstrip("/"), headers
 
 
-def build_overlay(provider: str, model: str, base_url: str, headers: dict[str, str]) -> list[dict]:
+def resolve_persona() -> str:
+    """人格单一源：deskmate.persona（profile 里不手写人设）。"""
+    from deskmate.persona import XIAOJU_SYSTEM
+
+    return XIAOJU_SYSTEM.strip()
+
+
+def build_overlay(
+    provider: str,
+    model: str,
+    base_url: str,
+    headers: dict[str, str],
+    persona: str,
+) -> list[dict]:
     route = f"openworker-{provider}"
     provider_config: dict = {
         "displayName": f"OpenWorker · {provider}",
@@ -94,6 +107,8 @@ def build_overlay(provider: str, model: str, base_url: str, headers: dict[str, s
             "id": "agent-default-model",
             "config": {"provider": route, "model": model},
         },
+        # 人设由 persona.py 生成；profile 只是产物。
+        {"id": "system-prompt", "config": {"personaPrefix": persona}},
     ]
 
 
@@ -105,7 +120,7 @@ def main() -> int:
 
     provider, model = resolve_model()
     base_url, headers = resolve_provider(provider)
-    overlay = build_overlay(provider, model, base_url, headers)
+    overlay = build_overlay(provider, model, base_url, headers, resolve_persona())
 
     import yaml
 

@@ -149,13 +149,18 @@ PROFILE=xiaojie-headless scripts/run_xiaojie_dsh.sh "回答两个字：收到"  
 ```
 
 - `scripts/gen_xiaojie_dsh_overlay.py` 从 `prefs.json:default_model` + `SecretStore`
-  生成 `generated.model.patch.yml`（provider 路由、baseURL、模型、descriptor 的默认头）。
+  生成 `generated.model.patch.yml`（provider 路由、baseURL、模型、descriptor 的默认头），
+  并把 `deskmate/persona.py::XIAOJU_SYSTEM` 写进 `system-prompt.personaPrefix`
+  （人设单一源，profile 只是产物；实测 headless 回答「我是小桔，18 岁……」）。
 - 密钥**不落盘**：overlay 只写 `apiKeyEnv: XIAOJIE_LLM_API_KEY`，启动脚本运行时从
   `SecretStore` 导出。
 - 端到端实跑：headless agent 自己发现 brain-review 的 MCP 握手超时后，改为直连同一个
-  server 完成审校并产出 `out/review-ch1.md`。**MCP 原生调用仍有一个坑**：如果 server
-  正在重启，`dsh-mcp-client` 的版本协商探测 60s 超时会令该条目整体不激活
-  （日志：`Version negotiation probe timed out after 60000ms`）；server 稳定运行时可连。
+  server 完成审校并产出 `out/review-ch1.md`。
+- **MCP 探测超时的根因已定位并修复**：`dsh-mcp-client` 用 `versionNegotiation: {mode:'auto'}`
+  先发 `server/discover`；原 `brain_review_book` 是同步工具，FastMCP 直接在事件循环里执行，
+  审校期间（同步 LLM 调用，数分钟）整个 server 无法应答，探测 60s 超时后条目整体不激活
+  （日志：`Version negotiation probe timed out after 60000ms`）。工具已改为
+  `async` + `asyncio.to_thread`；实测审校进行中并发 probe 仍在 **32ms** 内完成连接。
 
 
 
