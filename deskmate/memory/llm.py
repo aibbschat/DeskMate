@@ -97,6 +97,32 @@ def secret_store():
     return _secret_store()
 
 
+_HEADERS_CACHE: dict[str, dict[str, str]] = {}
+
+
+def _provider_headers(provider: str) -> dict[str, str]:
+    """provider descriptor 的默认请求头（canonical 来源，不硬编码）。
+
+    有些网关要求第三方客户端带特定头（如 OpenCode Go 的诚实 UA +
+    ``x-opencode-session``）。这些头定义在 descriptor 的 build 里；这里复用
+    同一份实现，避免「DSH 侧有头、OpenWorker 侧裸调」的两套行为。
+    """
+    if not provider or provider in ("default", "local"):
+        return {}
+    if provider not in _HEADERS_CACHE:
+        headers: dict[str, str] = {}
+        try:
+            desc = _descriptor(provider)
+            if desc is not None:
+                profile = _secret_store().get(f"provider:{provider}") or {}
+                client = desc.build(profile, None)
+                headers = dict(getattr(client, "_default_headers", {}) or {})
+        except Exception:  # noqa: BLE001 - 头是加分项，取不到就按原行为
+            headers = {}
+        _HEADERS_CACHE[provider] = headers
+    return dict(_HEADERS_CACHE[provider])
+
+
 def _resolve_provider() -> tuple[str, str, str]:
     """从 SecretStore + prefs.json 解析当前激活 provider 的凭证。
 
@@ -174,6 +200,19 @@ def _base_url() -> str:
 def _model() -> str:
     _, _, model = _resolve_provider()
     return model
+
+
+_REASONING_HINTS = ("reasoner", "r1", "-flash", "thinking", "qwq", "reasoning")
+
+
+def active_model_is_reasoning() -> bool:
+    """当前主模型是否是推理模型（与 memory.llm 内既有启发式同源）。
+
+    推理模型会把 ``max_tokens`` 全部花在 reasoning 上、content 为空；
+    调用方（如审校）据此压 ``reasoning_effort`` 或加大预算。
+    """
+    m = (_model() or "").lower()
+    return any(h in m for h in _REASONING_HINTS)
 
 
 def _proxy_is_loopback() -> bool:
@@ -328,6 +367,7 @@ def chat(
     temperature: float = 0.3,
     max_tokens: int = 800,
     timeout: float = 300.0,
+    extra_body: Optional[dict] = None,
 ) -> str:
     """调用 LLM 完成一次对话，返回文本。异常向上抛出，由调用方 fail-safe 处理。
 
@@ -347,12 +387,13 @@ def chat(
 
     base = _breaker_base_dir()
 
-    def _do(ak: str, bu: str, md: str) -> str:
-        from openai import OpenAI
+    def _do(ak: str, bu: str, md: str, provider: str = "") -> str:
+        from openai import BadRequestError, OpenAI
 
         client = OpenAI(api_key=ak, base_url=bu, timeout=timeout,
-                        http_client=_llm_http_client())
-        resp = client.chat.completions.create(
+                        http_client=_llm_http_client(),
+                        default_headers=_provider_headers(provider) or None)
+        payload: dict = dict(
             model=md,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -361,6 +402,17 @@ def chat(
                 {"role": "user", "content": user},
             ],
         )
+        if extra_body:
+            payload["extra_body"] = extra_body
+        try:
+            resp = client.chat.completions.create(**payload)
+        except BadRequestError:
+            # 个别通道不认 extra_body（如 reasoning_effort）：剥掉原路重试一次，
+            # 别把整条通道熔断。
+            if not extra_body:
+                raise
+            payload.pop("extra_body", None)
+            resp = client.chat.completions.create(**payload)
         return (resp.choices[0].message.content or "").strip()
 
     # 候选：default_model 优先；其次付费组其余健康通道（ark→小米→hy3）。
@@ -392,7 +444,7 @@ def chat(
             continue
         try:
             return _call_with_breaker(
-                provider, model, lambda a=ak, b=bu, m=md: _do(a, b, m)
+                provider, model, lambda a=ak, b=bu, m=md, p=provider: _do(a, b, m, p)
             )
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
@@ -450,6 +502,7 @@ async def chat_stream(
     import queue
     import threading
 
+    _stream_provider, _ = _active_provider_and_model()
     result_q: "queue.Queue" = queue.Queue()
 
     def _run() -> None:
@@ -457,7 +510,8 @@ async def chat_stream(
             from openai import OpenAI
 
             client = OpenAI(api_key=_api_key(), base_url=_base_url(), timeout=timeout,
-                           http_client=_llm_http_client())
+                           http_client=_llm_http_client(),
+                           default_headers=_provider_headers(_stream_provider) or None)
             stream = client.chat.completions.create(
                 model=_model(),
                 temperature=temperature,
@@ -602,11 +656,12 @@ def chat_memory(
 
     from deskmate.llm_channels import GROUP_FREE, GROUP_PAID, memory_group, route
 
-    def _do(ak: str, bu: str, md: str) -> str:
+    def _do(ak: str, bu: str, md: str, provider: str = "") -> str:
         from openai import BadRequestError, OpenAI
 
         client = OpenAI(api_key=ak, base_url=bu, timeout=timeout,
-                        http_client=_llm_http_client())
+                        http_client=_llm_http_client(),
+                        default_headers=_provider_headers(provider) or None)
         payload = dict(
             model=md,
             temperature=temperature,
@@ -684,7 +739,7 @@ def chat_memory(
                 ak, bu, md = _creds_for(ch.provider, ch.model)
                 if not ak:
                     continue
-                return _call_with_breaker(ch.provider, ch.model, lambda: _do(ak, bu, md))
+                return _call_with_breaker(ch.provider, ch.model, lambda: _do(ak, bu, md, ch.provider))
             except Exception as exc:  # noqa: BLE001
                 # 已由 _call_with_breaker 记好熔断；这里换组内下一条。
                 last_exc = exc

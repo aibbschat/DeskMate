@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""生成小桔 DSH profile 的「模型层」overlay（profile 是产物，不是手写配置）。
+
+单一源：
+- 模型：``prefs.json:default_model``（``DESKMATE_BOT_MODEL`` 优先）→ 拆 provider 前缀
+- 端点：canonical ``SecretStore().get("provider:<前缀>")["base_url"]``
+- 密钥：**不落盘**。overlay 只写 ``apiKeyEnv: XIAOJIE_LLM_API_KEY``，
+  由启动脚本在运行时从 SecretStore 导出（见 ``scripts/run_xiaojie_dsh.sh``）。
+
+产物用法::
+
+    python scripts/gen_xiaojie_dsh_overlay.py            # 写到 profile 目录
+    dsh --profile xiaojie --patch ~/.dsh/profiles/xiaojie/generated.model.patch.yml
+
+人设同理：profile 里的人设由 ``deskmate/persona.py`` 生成，不手写。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+DEFAULT_OUTPUT = Path("~/.dsh/profiles/xiaojie/generated.model.patch.yml")
+API_KEY_ENV = "XIAOJIE_LLM_API_KEY"
+
+
+def resolve_model() -> tuple[str, str]:
+    """返回 (provider 前缀, 裸模型名)。"""
+    from coworker.providers.registry import get_descriptor
+    from deskmate.memory.llm import state_dir
+
+    model = os.environ.get("DESKMATE_BOT_MODEL", "").strip()
+    if not model:
+        prefs = state_dir() / "prefs.json"
+        if not prefs.is_file():
+            raise SystemExit(f"找不到 prefs.json：{prefs}")
+        model = str(json.loads(prefs.read_text(encoding="utf-8")).get("default_model", "")).strip()
+    if not model:
+        raise SystemExit("prefs.json 没有 default_model，也没有 DESKMATE_BOT_MODEL")
+    if ":" in model and get_descriptor(model.split(":", 1)[0]) is not None:
+        prefix, bare = model.split(":", 1)
+        return prefix, bare
+    raise SystemExit(f"无法解析 provider 前缀：{model!r}（需要 <provider>:<model>）")
+
+
+def resolve_provider(provider: str) -> tuple[str, dict]:
+    """返回 (base_url, 额外请求头)。
+
+    请求头不硬编码：调用 provider descriptor 的 build（它持有 canonical 的
+    UA / 会话头，如 opencode-go 要求的 ``x-opencode-session``），读回
+    ``_default_headers``。这样 OpenWorker 侧改了头，DSH 侧自动跟随。
+    """
+    from coworker.providers.registry import get_descriptor
+    from coworker.secrets import SecretStore
+
+    profile = SecretStore().get(f"provider:{provider}")
+    if not isinstance(profile, dict) or not profile.get("base_url"):
+        raise SystemExit(f"SecretStore 里 provider:{provider} 没有 base_url")
+
+    headers: dict[str, str] = {}
+    desc = get_descriptor(provider)
+    if desc is not None:
+        try:
+            client = desc.build(profile, None)
+            headers = dict(getattr(client, "_default_headers", {}) or {})
+        except Exception:  # noqa: BLE001 - 头是加分项，不能挡住生成
+            headers = {}
+    return str(profile["base_url"]).rstrip("/"), headers
+
+
+def build_overlay(provider: str, model: str, base_url: str, headers: dict[str, str]) -> list[dict]:
+    route = f"openworker-{provider}"
+    provider_config: dict = {
+        "displayName": f"OpenWorker · {provider}",
+        "apiKeyEnv": API_KEY_ENV,
+        "api": "openai-completions",
+        "baseURL": base_url,
+        "models": [{"id": model}],
+    }
+    if headers:
+        provider_config["headers"] = headers
+    return [
+        {
+            "id": "llm-pi-ai",
+            "config": {"providers": {route: provider_config}},
+        },
+        {
+            "id": "agent-default-model",
+            "config": {"provider": route, "model": model},
+        },
+    ]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--print", action="store_true", help="只打印，不写文件")
+    args = parser.parse_args()
+
+    provider, model = resolve_model()
+    base_url, headers = resolve_provider(provider)
+    overlay = build_overlay(provider, model, base_url, headers)
+
+    import yaml
+
+    text = (
+        "# 由 scripts/gen_xiaojie_dsh_overlay.py 生成，勿手改。\n"
+        "# 模型/端点的单一源：prefs.json + SecretStore；密钥只在运行时经环境变量注入。\n"
+        + yaml.safe_dump(overlay, allow_unicode=True, sort_keys=False)
+    )
+    if args.print:
+        print(text)
+        return 0
+    out = args.output.expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    print(f"已写入 {out}（provider={provider} model={model} base={base_url}）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

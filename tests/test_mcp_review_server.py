@@ -4,6 +4,21 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_llm_globals():
+    """configure() 是进程级全局；每个用例后必须还原，避免污染同批次其它测试。"""
+    import deskmate.memory.llm as llm
+
+    old = (llm._SECRET_STORE, llm._STATE_DIR_OVERRIDE, llm._DESCRIPTOR_RESOLVER)
+    try:
+        yield
+    finally:
+        llm._SECRET_STORE, llm._STATE_DIR_OVERRIDE, llm._DESCRIPTOR_RESOLVER = old
+        llm._HEADERS_CACHE.clear()
+
 
 def test_build_server_registers_tools():
     from deskmate.mcp.review_server import build_server
@@ -15,15 +30,19 @@ def test_build_server_registers_tools():
 
 
 def test_configure_host_injects_real_store():
+    import deskmate.memory.llm as llm
     from deskmate.mcp.review_server import configure_host
 
-    assert configure_host() is True
-
-    import deskmate.memory.llm as llm
-
-    assert llm._SECRET_STORE is not None
-    assert llm._STATE_DIR_OVERRIDE is not None
-    assert llm._DESCRIPTOR_RESOLVER is not None
+    old = (llm._SECRET_STORE, llm._STATE_DIR_OVERRIDE, llm._DESCRIPTOR_RESOLVER)
+    try:
+        assert configure_host() is True
+        assert llm._SECRET_STORE is not None
+        assert llm._STATE_DIR_OVERRIDE is not None
+        assert llm._DESCRIPTOR_RESOLVER is not None
+    finally:
+        # configure() 是进程级全局：测试必须还原，否则污染同批次的其它用例。
+        llm._SECRET_STORE, llm._STATE_DIR_OVERRIDE, llm._DESCRIPTOR_RESOLVER = old
+        llm._HEADERS_CACHE.clear()
 
 
 def test_brain_review_tool_with_stub_llm(tmp_path, monkeypatch):

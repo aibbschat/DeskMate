@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any, Optional
 
-from deskmate.memory.llm import chat, llm_available
+from deskmate.memory.llm import active_model_is_reasoning, chat, llm_available
 from deskmate.report import (
     _extract_json,
     _as_str,
@@ -88,7 +88,11 @@ def review_chapter(
     )
 
     try:
-        raw = chat(_REVIEW_CHAPTER_SYSTEM, user_prompt, temperature=0.4, max_tokens=4000)
+        raw = chat(
+            _REVIEW_CHAPTER_SYSTEM, user_prompt, temperature=0.4, max_tokens=4000,
+            # 推理模型会把 token 全花在 reasoning 上、content 为空；压低推理预算。
+            extra_body={"reasoning_effort": "low"} if active_model_is_reasoning() else None,
+        )
         data = _extract_json(raw)
         if not isinstance(data, dict):
             data = {}
@@ -192,7 +196,10 @@ def generate_report(
     )
 
     try:
-        raw = chat(_OVERALL_SYSTEM, user_prompt, temperature=0.4, max_tokens=4000)
+        raw = chat(
+            _OVERALL_SYSTEM, user_prompt, temperature=0.4, max_tokens=4000,
+            extra_body={"reasoning_effort": "low"} if active_model_is_reasoning() else None,
+        )
         data = _extract_json(raw)
         if not isinstance(data, dict):
             data = {}
