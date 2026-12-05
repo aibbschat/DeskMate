@@ -29,6 +29,16 @@ def test_build_server_registers_tools():
     assert {"brain_list_books", "brain_review_book"} <= names
 
 
+def test_tools_are_async_so_they_do_not_block_the_loop():
+    """同步工具会直接在事件循环里跑：审校长任务期间连 server/discover 都答不了。"""
+    from deskmate.mcp.review_server import build_server
+
+    server = build_server()
+    internal = server._tool_manager._tools
+    assert internal["brain_list_books"].is_async is True
+    assert internal["brain_review_book"].is_async is True
+
+
 def test_configure_host_injects_real_store():
     import deskmate.memory.llm as llm
     from deskmate.mcp.review_server import configure_host

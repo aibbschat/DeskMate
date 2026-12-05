@@ -51,15 +51,20 @@ def build_server() -> FastMCP:
     )
 
     @mcp.tool()
-    def brain_list_books() -> list[str]:
+    async def brain_list_books() -> list[str]:
         """列出本机可审校的书稿名（~/.deskmate/manuscripts）。"""
-        from deskmate.brain.adapters import ManuscriptStore
+        import asyncio
 
-        configure_host()
-        return ManuscriptStore().list_books()
+        def _run() -> list[str]:
+            from deskmate.brain.adapters import ManuscriptStore
+
+            configure_host()
+            return ManuscriptStore().list_books()
+
+        return await asyncio.to_thread(_run)
 
     @mcp.tool()
-    def brain_review_book(
+    async def brain_review_book(
         book: str,
         chapters: str = "",
         bible_dir: str = "",
@@ -74,25 +79,32 @@ def build_server() -> FastMCP:
         bible_dir: 小说目录（读设定圣经用）；空 = 不注入圣经。
         as_json: True 返回结构化 dict，False 返回 {markdown}。
         """
-        from deskmate.brain.adapters import (
-            FolderBibleStore,
-            ManuscriptStore,
-            ReviewChapterAdapter,
-        )
-        from deskmate.brain.review import render_markdown, review_book
+        import asyncio
 
-        configure_host()
-        wanted = [x.strip() for x in chapters.split(",") if x.strip()] or None
-        report = review_book(
-            book,
-            store=ManuscriptStore(),
-            reviewer=ReviewChapterAdapter(),
-            bible_store=FolderBibleStore(bible_dir) if bible_dir else None,
-            chapters=wanted,
-            style_profile=style_profile,
-            max_chars=max_chars,
-        )
-        return report if as_json else {"markdown": render_markdown(report)}
+        def _run() -> dict:
+            from deskmate.brain.adapters import (
+                FolderBibleStore,
+                ManuscriptStore,
+                ReviewChapterAdapter,
+            )
+            from deskmate.brain.review import render_markdown, review_book
+
+            configure_host()
+            wanted = [x.strip() for x in chapters.split(",") if x.strip()] or None
+            report = review_book(
+                book,
+                store=ManuscriptStore(),
+                reviewer=ReviewChapterAdapter(),
+                bible_store=FolderBibleStore(bible_dir) if bible_dir else None,
+                chapters=wanted,
+                style_profile=style_profile,
+                max_chars=max_chars,
+            )
+            return report if as_json else {"markdown": render_markdown(report)}
+
+        # 必须离开事件循环：审校是同步 LLM 调用（可达数分钟），
+        # 直接跑会堵住 MCP server，连健康探测/工具列表都答不了。
+        return await asyncio.to_thread(_run)
 
     return mcp
 
