@@ -254,7 +254,7 @@ def _automation_db_path(base_dir: Optional[Path] = None) -> Optional[Path]:
         b = Path(base_dir).expanduser()
         cands += [b / "automation.db", b.parent / "automation.db"]
     try:
-        from coworker.secrets import state_dir
+        from deskmate.memory.llm import state_dir
 
         cands.append(state_dir() / "automation.db")
     except Exception:  # noqa: BLE001

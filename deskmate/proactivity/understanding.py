@@ -87,6 +87,26 @@ def _gather_worldview(base_dir) -> str:
         return ""
 
 
+_HISTORY_SEARCH = None  # 由 configure_history_search() 注入；None = 回落 coworker
+
+
+def configure_history_search(fn) -> None:
+    """注入跨库 FTS5 搜索（独立进程/脑核用）；``None`` = 回落 coworker。
+
+    fn 形状：``fn(db_paths, query, limit) -> list[dict]``，每条至少含 ``snippet``。
+    """
+    global _HISTORY_SEARCH
+    _HISTORY_SEARCH = fn
+
+
+def _history_search(db_paths, query, *, limit):
+    if _HISTORY_SEARCH is not None:
+        return _HISTORY_SEARCH(db_paths, query, limit)
+    from coworker.history.fts5 import search_across_dbs
+
+    return search_across_dbs(db_paths, query, limit=limit)
+
+
 def _gather_memory(base_dir, item: dict) -> str:
     """相关记忆检索（全局 history 库 FTS5，fail-open）。
 
@@ -96,8 +116,6 @@ def _gather_memory(base_dir, item: dict) -> str:
     """
     try:
         from pathlib import Path as _P
-
-        from coworker.history.fts5 import search_across_dbs
 
         hist_dir = _P(base_dir) / "history"
         if not hist_dir.is_dir():
@@ -110,7 +128,7 @@ def _gather_memory(base_dir, item: dict) -> str:
         ).strip()
         if not query:
             return ""
-        rows = search_across_dbs(db_paths, query, limit=_MEMORY_TOP_N)
+        rows = _history_search(db_paths, query, limit=_MEMORY_TOP_N)
         snippets = [r.get("snippet") or "" for r in rows if (r.get("snippet") or "").strip()]
         snippets = snippets[:_MEMORY_TOP_N]
         return "\n".join(f"- {s}" for s in snippets)
