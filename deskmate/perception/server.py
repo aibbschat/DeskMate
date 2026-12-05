@@ -337,8 +337,10 @@ def main() -> None:
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:
+        # --port 必须真正生效：FastMCP 默认绑 8000（mount_path 参数对 streamable-http 无效）。
+        mcp.settings.port = args.port
         print(f"deskmate-perception MCP server listening on port {args.port} ({args.transport})")
-        mcp.run(transport=args.transport, mount_path=f"/{args.transport}")
+        mcp.run(transport=args.transport)
 
 
 if __name__ == "__main__":

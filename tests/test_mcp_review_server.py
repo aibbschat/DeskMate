@@ -1,0 +1,62 @@
+"""脑核审校 MCP 包装：工具注册与宿主注入。"""
+
+from __future__ import annotations
+
+import asyncio
+
+
+def test_build_server_registers_tools():
+    from deskmate.mcp.review_server import build_server
+
+    server = build_server()
+    tools = asyncio.run(server.list_tools())
+    names = {t.name for t in tools}
+    assert {"brain_list_books", "brain_review_book"} <= names
+
+
+def test_configure_host_injects_real_store():
+    from deskmate.mcp.review_server import configure_host
+
+    assert configure_host() is True
+
+    import deskmate.memory.llm as llm
+
+    assert llm._SECRET_STORE is not None
+    assert llm._STATE_DIR_OVERRIDE is not None
+    assert llm._DESCRIPTOR_RESOLVER is not None
+
+
+def test_brain_review_tool_with_stub_llm(tmp_path, monkeypatch):
+    """MCP 工具全链路：磁盘书稿 → 工具 → 结构化结果（LLM 用 stub）。"""
+    import json
+
+    import deskmate.tools.review as review_mod
+    from deskmate.mcp import review_server
+
+    manuscripts = tmp_path / "manuscripts"
+    manuscripts.mkdir()
+    (manuscripts / "测试书.json").write_text(
+        json.dumps(
+            {
+                "name": "测试书",
+                "chapters": [
+                    {"idx": 1, "title": "第一章：碧蹄馆", "text": "李如松勒马。"},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DESKMATE_DIR", str(tmp_path))
+    monkeypatch.setattr(review_mod, "llm_available", lambda: True)
+    monkeypatch.setattr(
+        review_mod, "chat", lambda *a, **k: '{"summary":"小结","analysis":"分析","issues":[]}'
+    )
+
+    server = review_server.build_server()
+    result = asyncio.run(
+        server.call_tool("brain_review_book", {"book": "测试书", "chapters": "1"})
+    )
+    text = str(result)
+    assert "第一章：碧蹄馆" in text
+    assert "小结" in text
