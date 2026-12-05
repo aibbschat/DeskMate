@@ -127,7 +127,7 @@ def memory_group() -> str:
     try:
         import json
 
-        from coworker.secrets import state_dir
+        from deskmate.memory.llm import state_dir
 
         prefs = state_dir() / "prefs.json"
         if prefs.is_file():
@@ -224,9 +224,9 @@ def route(group: str, *, base_dir=None) -> Tuple[Optional[Channel], List[Channel
 def _has_credentials(provider: str) -> bool:
     """该 provider 在 SecretStore 里是否已配key。"""
     try:
-        from coworker.secrets import SecretStore
+        from deskmate.memory.llm import secret_store
 
-        prof = SecretStore().get(f"provider:{provider}")
+        prof = secret_store().get(f"provider:{provider}")
         return isinstance(prof, dict) and bool(prof.get("api_key"))
     except Exception:  # noqa: BLE001
         return False

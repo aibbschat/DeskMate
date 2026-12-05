@@ -10,8 +10,6 @@ import json
 import logging
 from typing import Any, Optional
 
-import aisuite as ai
-
 from deskmate.memory.llm import chat, llm_available
 from deskmate.report import (
     _extract_json,

@@ -21,18 +21,80 @@ from typing import Optional
 
 import httpx
 
-# B9 修复：provider 凭证统一走 canonical 的 SecretStore，不再手写解析 secrets.json。
-# SecretStore.state_dir() 即 OpenWorker 状态目录的唯一真相源（COWORKER_STATE_DIR ->
-# ~/.config/coworker），复用它避免「两套目录解析逻辑」分叉。
-from coworker.secrets import SecretStore, state_dir as _coworker_state_dir
+# B9：provider 凭证统一走 canonical 的 SecretStore，不手写解析 secrets.json。
+# 2026-12-05（脑核解耦）：不再**模块级** import coworker —— 否则任何引用本模块的
+# 文件（含 tools/review.py、writing.py）都会把 coworker 拖进脑核，契约测试必然失败。
+# 改为「未注入时按需惰性 import coworker」：现有调用方行为不变，脑核侧可用
+# configure() 注入宿主实现后完全脱离 coworker（见 docs/ops/xiaojie-brain-kickoff.md）。
+_SECRET_STORE = None  # 由 configure() 注入；None = 回落 coworker.secrets.SecretStore
+_STATE_DIR_OVERRIDE: Optional[Path] = None  # 由 configure() 注入；None = 回落 coworker.secrets.state_dir
+_DESCRIPTOR_RESOLVER = None  # 由 configure() 注入；None = 回落 coworker.providers.registry.get_descriptor
 
 _DEFAULT_BASE_URL = "https://api.openai.com/v1"
 _DEFAULT_MODEL = "gpt-4o-mini"
 
 
+def configure(
+    *,
+    secret_store=None,
+    state_dir: str | os.PathLike[str] | None = None,
+    descriptor_resolver=None,
+) -> None:
+    """注入宿主实现（独立进程用）；未注入的项保持既有回落，向后兼容。
+
+    - ``secret_store``: 提供 ``get("provider:<name>") -> {"api_key", "base_url"}``
+    - ``state_dir``: 含 ``prefs.json`` 的状态目录
+    - ``descriptor_resolver``: ``name -> descriptor|None``，用于判断模型前缀是否已知 provider
+
+    ``deskmate.brain`` 的入口适配器在 ``brain/`` 之外调用它；契约测试注入 stub。
+    """
+    global _SECRET_STORE, _STATE_DIR_OVERRIDE, _DESCRIPTOR_RESOLVER
+    if secret_store is not None:
+        _SECRET_STORE = secret_store
+    if state_dir is not None:
+        _STATE_DIR_OVERRIDE = Path(state_dir).expanduser()
+    if descriptor_resolver is not None:
+        _DESCRIPTOR_RESOLVER = descriptor_resolver
+
+
 def _state_dir() -> Path:
-    """OpenWorker 的状态目录 —— 直接复用 canonical ``SecretStore.state_dir()``，避免两套解析分叉（B9）。"""
+    """OpenWorker 的状态目录 —— 未注入时复用 canonical ``SecretStore.state_dir()``（B9，单一解析）。"""
+    if _STATE_DIR_OVERRIDE is not None:
+        return _STATE_DIR_OVERRIDE
+    from coworker.secrets import state_dir as _coworker_state_dir
+
     return _coworker_state_dir()
+
+
+def _secret_store():
+    """取 SecretStore 实例；未注入时惰性 import coworker（保持既有行为）。"""
+    if _SECRET_STORE is not None:
+        return _SECRET_STORE
+    from coworker.secrets import SecretStore
+
+    return SecretStore()
+
+
+def _descriptor(name: str):
+    """取 provider descriptor；未注入时惰性 import coworker 注册表。"""
+    if _DESCRIPTOR_RESOLVER is not None:
+        return _DESCRIPTOR_RESOLVER(name)
+    from coworker.providers.registry import get_descriptor
+
+    return get_descriptor(name)
+
+
+def state_dir() -> Path:
+    """宿主状态目录（公开入口；可被 ``configure(state_dir=...)`` 替换）。
+
+    其它模块（如 ``llm_channels``）一律走这里读 prefs，避免再写一套目录解析。
+    """
+    return _state_dir()
+
+
+def secret_store():
+    """宿主 SecretStore（公开入口；可被 ``configure(secret_store=...)`` 替换）。"""
+    return _secret_store()
 
 
 def _resolve_provider() -> tuple[str, str, str]:
@@ -58,9 +120,7 @@ def _resolve_provider() -> tuple[str, str, str]:
     bare_model = default_model
     if ":" in default_model:
         prefix, rest = default_model.split(":", 1)
-        # 只在 prefix 是已知 provider 时才拆分（与 ProviderRouter._bare 逻辑一致）
-        from coworker.providers.registry import get_descriptor
-        if get_descriptor(prefix) is not None:
+        if _descriptor(prefix) is not None:
             provider_name = prefix
             bare_model = rest
 
@@ -69,7 +129,7 @@ def _resolve_provider() -> tuple[str, str, str]:
     api_key = ""
     base_url = ""
     if provider_name:
-        profile = SecretStore().get(f"provider:{provider_name}")
+        profile = _secret_store().get(f"provider:{provider_name}")
         if isinstance(profile, dict):
             api_key = profile.get("api_key", "")
             base_url = profile.get("base_url", "")
@@ -78,7 +138,7 @@ def _resolve_provider() -> tuple[str, str, str]:
     if not api_key and not provider_name:
         # 按优先级试已知 provider
         for pname in ("xiaomi", "deepseek", "qwen", "openai"):
-            profile = SecretStore().get(f"provider:{pname}")
+            profile = _secret_store().get(f"provider:{pname}")
             if isinstance(profile, dict) and profile.get("api_key"):
                 api_key = profile["api_key"]
                 base_url = profile.get("base_url", "")
@@ -365,9 +425,7 @@ def _active_provider_and_model() -> tuple:
     if ":" in default_model:
         prefix, rest = default_model.split(":", 1)
         try:
-            from coworker.providers.registry import get_descriptor
-
-            if get_descriptor(prefix) is not None:
+            if _descriptor(prefix) is not None:
                 return prefix, rest
         except Exception:  # noqa: BLE001
             pass
@@ -466,7 +524,7 @@ def _memory_use_omniroute(bible: bool = False) -> bool:
 
 def _omniroute_creds(model: str = _OMNIROUTE_MODEL) -> tuple[str, str, str]:
     """解析 OmniRoute 凭证：优先读 canonical SecretStore 的 ``provider:omniroute`` 配置，否则用本地默认（免密钥）。"""
-    prof = SecretStore().get("provider:omniroute")
+    prof = _secret_store().get("provider:omniroute")
     if isinstance(prof, dict):
         return (
             prof.get("api_key") or _OMNIROUTE_API_KEY,
@@ -671,9 +729,7 @@ def _creds_for(provider: str, model: str) -> tuple:
     opencode / kilo 专用分派 2026-10-18 随外网免费车道删除一并移除。
     """
     try:
-        from coworker.secrets import SecretStore
-
-        prof = SecretStore().get(f"provider:{provider}")
+        prof = _secret_store().get(f"provider:{provider}")
     except Exception:  # noqa: BLE001
         prof = None
     if not isinstance(prof, dict):
