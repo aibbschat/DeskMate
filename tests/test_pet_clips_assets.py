@@ -40,6 +40,19 @@ def test_manifest_has_at_least_idle():
     assert _manifest()["clips"]["idle"]["frameCount"] > 0
 
 
+def test_manifest_mirror_matches_public():
+    """src 内的 manifest 镜像是编译期 import 源（Vite 不能从 public/ import）。
+
+    public/ 那份由 xj_clip_build.py 维护、是本测试的资源真理源；两份一旦漂移，
+    前端会用旧的 frameCount 播序列帧（跳帧或停在缺帧处）。这里做逐字节锁门。
+    """
+    mirror = REPO / "surfaces" / "gui" / "src" / "components" / "deskmate" / "pet-clips.manifest.json"
+    assert mirror.read_bytes() == MANIFEST.read_bytes(), (
+        "src/components/deskmate/pet-clips.manifest.json 与 public/pet-clips/manifest.json 不一致；"
+        "重跑 xj_clip_build.py 后请同步镜像"
+    )
+
+
 @pytest.mark.parametrize("name,count", _clips_with_assets())
 def test_frame_count_matches_files(name: str, count: int):
     frames = sorted((CLIPS / name / "frames").glob("*.webp"))

@@ -53,7 +53,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio", "httpx"]
+# numpy / pillow 不是可选运行依赖，而是测试夹具直接 import 的：
+# tests/test_file_index.py (numpy) 与 tests/test_pet_clips_assets.py (PIL)。
+# 本机常因 fastembed 等传递依赖「碰巧有」，但 CI 干净环境必须显式声明。
+dev = ["pytest>=8", "pytest-asyncio", "httpx", "numpy>=1.26", "pillow>=10"]
 # Inbound messaging listeners (outbound send_message needs only httpx, already a core dep).
 # aiohttp is slack-bolt's Socket Mode transport at runtime (and the FakeSlack test harness
 # drives the real handler) — declare it so CI installs it, not just transitively.

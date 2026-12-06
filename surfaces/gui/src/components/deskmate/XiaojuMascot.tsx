@@ -25,8 +25,10 @@ import type { EmotionName } from "./EmotionState";
 import type { ExpressionId } from "./mascotEmoteMap";
 import { resolveClip } from "./petClipMap";
 import { XjFramePlayer } from "./XjFramePlayer";
-// clip manifest：声明哪些情绪有真序列帧素材（frameCount>0），有就走序列帧，没有回退 PNG
-import petManifest from "../../../public/pet-clips/manifest.json";
+// clip manifest：声明哪些情绪有真序列帧素材（frameCount>0），有就走序列帧，没有回退 PNG。
+// 从 src 内的镜像 import：Vite 不支持从 public/ 目录做模块 import（会警告且 tsc 报 TS2307）。
+// 镜像由 test_pet_clips_assets.test_manifest_mirror_matches_public 锁住与 public 原件一致。
+import petManifest from "./pet-clips.manifest.json";
 import mascotImg from "../../assets/mascot-xiaoju.webp";
 // B 方案表情帧：同一构图只换脸（1024² 透明 WebP，assets/mascot-frames/；
 // 2026-11-21 优化建议 P0-6：由同名 PNG 转制，quality 85，9 张合计 6.16MB → 0.51MB，
