@@ -104,7 +104,11 @@ def _topic_key(text: str) -> str | None:
     # 频率统计（按字符数降序、再按计数）选最具区分度的锚
     from collections import Counter
     c = Counter(toks)
-    best = sorted(c.items(), key=lambda kv: (-len(kv[0]), -kv[1]))[0][0]
+    # 2026-12-06：token 来自 set，长度/频次并列时 sorted 的稳定顺序会继承
+    # set 的迭代顺序，而 set 顺序随 PYTHONHASHSEED 变化 → 同一句话在 CI 每次
+    # 进程可挑出不同主题锚，矛盾消解偶发 0（实测 seed=0/13 红、多数 seed 绿）。
+    # 第三关键字用 token 本身兜底，保证跨进程同输入同结果。
+    best = sorted(c.items(), key=lambda kv: (-len(kv[0]), -kv[1], kv[0]))[0][0]
     return best
 
 

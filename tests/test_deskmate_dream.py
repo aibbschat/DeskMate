@@ -91,6 +91,21 @@ def test_contradiction_annotated_not_deleted(tmp_path):
     assert _dream._SUPERSEDED_MARK in mem
 
 
+def test_topic_key_independent_of_token_iteration_order(monkeypatch):
+    """主题锚不得随 PYTHONHASHSEED 漂移（CI 2026-12-06 偶发 0==1 的根因之一）。
+
+    ``_tokens`` 返回 set；并列时若按 set 迭代顺序取首个 n-gram，同一句话在不同
+    进程会挑出不同锚，两条本应同主题的记忆就被判成无关。反转 token 顺序后
+    结果必须不变。
+    """
+    text = "2026-12-06: 喜欢用 Word 写大纲"
+    expected = _dream._topic_key(text)
+    assert expected is not None
+    original = _dream._tokens
+    monkeypatch.setattr(_dream, "_tokens", lambda s: sorted(original(s), reverse=True))
+    assert _dream._topic_key(text) == expected
+
+
 # ---------------------------------------------------------------------------
 # 4) 超龄被覆盖 → 迁 vault（可恢复、不丢）
 # ---------------------------------------------------------------------------

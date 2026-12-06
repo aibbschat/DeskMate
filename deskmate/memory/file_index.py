@@ -463,7 +463,19 @@ class FileIndex:
 
     # -- 增量同步 --------------------------------------------------------
     def sync(self, force: bool = False, max_files: Optional[int] = None) -> dict:
-        """增量同步；返回统计。任何异常 fail-open 返回空统计。
+        """增量同步入口；同一实例的同步在临界区内串行执行。
+
+        2026-12-06：``build_full_context_for_turn`` 把 file_recall 预取丢进线程池，
+        memory_search / 手动检索也可能同时触发 sync。原实现 ``self._lock`` 只定义
+        未使用，两个线程同时改写 ``memory_chunks_fts`` 的 shadow 表会报
+        ``vtable constructor failed``，整块召回静默丢失（CI 偶发，随
+        PYTHONHASHSEED 改变线程时序而漂红漂绿）。TTL 判定与重活一并放进锁内。
+        """
+        with self._lock:
+            return self._sync_unlocked(force=force, max_files=max_files)
+
+    def _sync_unlocked(self, force: bool = False, max_files: Optional[int] = None) -> dict:
+        """同步本体；调用方必须持有 ``self._lock``。返回统计，异常 fail-open。
 
         PR19(#41)：TTL 节流——短窗口内的重复调用直接返回上次统计（sync 是
         「全 vault rglob + 637 次 stat」的重活，而 conversation 每轮都会触发一次）。

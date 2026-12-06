@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -192,6 +193,43 @@ def test_index_healthy_is_readonly_and_bootstraps(base: Path, monkeypatch):
     assert file_search.index_healthy(base) is True
     after = FileIndex(base).stats()["chunks"]
     assert after == before, f"健康探测清了表：{before} → {after}"
+
+
+def test_sync_serialized_by_instance_lock(tmp_path: Path, monkeypatch):
+    """sync 入口必须持有 self._lock（2026-12-06 并发写 FTS 影子表事故门禁）。"""
+    idx = FileIndex(tmp_path)
+    observed: list[bool] = []
+    original = idx._sync_unlocked
+
+    def spy(*args, **kwargs):
+        observed.append(idx._lock.locked())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(idx, "_sync_unlocked", spy)
+    idx.sync()
+    assert observed == [True]
+
+
+def test_concurrent_sync_does_not_break_keyword_recall(base: Path):
+    """四个线程同时 sync 不得报 FTS 错，索引仍可关键词召回。"""
+    idx = FileIndex(base)
+    errors: list[Exception] = []
+
+    def run() -> None:
+        try:
+            idx.sync()
+        except Exception as exc:  # noqa: BLE001 - 测试收集异常
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert not errors, f"并发 sync 抛错：{errors!r}"
+    assert idx.stats()["chunks"] > 0
+    hits = file_search.search_memory_files("南旗旗主", base=base, read_only=True)
+    assert hits and any("迟正河" in (h.get("content") or "") for h in hits)
 
 
 def test_chunk_memory_keeps_plain_first_line(tmp_path: Path, monkeypatch):
