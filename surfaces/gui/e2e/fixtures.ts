@@ -451,6 +451,9 @@ export async function mockApi(page: import("@playwright/test").Page) {
   // default + persistence themselves are pinned by rail-default.spec.ts.
   await page.addInitScript(() => {
     try {
+      // Specs assert English button labels, but the app defaults to zh (i18n/index.ts).
+      // Pin the E2E browser to English so label lookups don't depend on the app default.
+      localStorage.setItem("deskmate.locale", "en");
       if (!localStorage.getItem("ocw-e2e-rail-default")) {
         localStorage.setItem("coworker:rail-hidden:v1", "0");
       }
