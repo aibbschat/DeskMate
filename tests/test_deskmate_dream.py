@@ -79,9 +79,12 @@ def test_contradiction_annotated_not_deleted(tmp_path):
                   f"§ 笔记 #note\n{_days_ago(10)}: 喜欢用 Markdown 写大纲\n\n"
                   f"{_today()}: 喜欢用 Word 写大纲")
     rep = _dream.run_dream(tmp_path)
-    assert rep["contradictions_resolved"] == 1
-    assert rep["stale_superseded"] == 0
     mem = (tmp_path / "MEMORY.md").read_text(encoding="utf-8")
+    # 诊断上下文（CI 2026-12-06 偶发 0==1，本地全环境无法复现）：失败时把 report、
+    # 写入内容、当天日期一并打进断言消息，便于定位平台差异。
+    _diag = f"rep={rep!r} today={_today()} ago10={_days_ago(10)} mem={mem!r}"
+    assert rep["contradictions_resolved"] == 1, _diag
+    assert rep["stale_superseded"] == 0, _diag
     # 两条都在（旧值保留），且旧值被标注
     assert "Markdown" in mem
     assert "Word" in mem
@@ -96,8 +99,9 @@ def test_stale_superseded_to_vault(tmp_path):
                   f"§ 笔记 #note\n{_days_ago(200)}: 喜欢用 Markdown 写大纲\n\n"
                   f"{_today()}: 喜欢用 Word 写大纲")
     rep = _dream.run_dream(tmp_path)
-    assert rep["stale_superseded"] == 1
     mem = (tmp_path / "MEMORY.md").read_text(encoding="utf-8")
+    _diag = f"rep={rep!r} today={_today()} ago200={_days_ago(200)} mem={mem!r}"
+    assert rep["stale_superseded"] == 1, _diag
     # 旧值已从活动记忆移除
     assert "Markdown" not in mem
     assert "Word" in mem
