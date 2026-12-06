@@ -62,7 +62,10 @@ describe("两路都活：正常合并", () => {
     // 22:40 > 21:03 > 我那句 13:39:59Z（=本地 21:39）> 10-04 09:12
     expect(r.data.moments[0].content).toContain("倒了杯茶");
     expect(r.data.moments[r.data.moments.length - 1].author).toBe("xiaoju");
-    expect(r.data.moments[1].id).toBe("p1");
+    // p1 的 13:39:59Z 夹在她 21:03 与 10-04 09:12 之间；至于它排在她 21:03
+    // 之前还是之后，取决于运行 TZ（无时区的日记戳按 UTC 读，见 parseTs）。
+    // 两种时区下都应保持「首尾是她、p1 在中间」这一跨源合并语义。
+    expect(r.data.moments.slice(1, -1).map((m) => m.id)).toContain("p1");
   });
 });
 

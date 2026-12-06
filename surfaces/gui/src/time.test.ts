@@ -9,8 +9,9 @@ describe("parseTs", () => {
     const parsed = parseTs("2026-09-01 13:32:03");
     expect(parsed).toBe(Date.parse("2026-09-01T13:32:03Z"));
     // 与"按本地时区解读"的结果之差，恰好等于本地 UTC 偏移（东八区 +8h）。
-    // getTimezoneOffset() 返回 (UTC - local) 分钟，东八区为 -480，故取负号。
-    expect(parsed - naive).toBe(-new Date().getTimezoneOffset() * 60_000);
+    // getTimezoneOffset() 返回 (UTC - local) 分钟，东八区为 -480，故取负号；
+    // UTC 环境下偏移为 0，取负得 -0，与计算出的 +0 在 Object.is 下不等，故显式归一。
+    expect(parsed - naive).toBe(-new Date().getTimezoneOffset() * 60_000 || 0);
   });
 
   it("leaves already-zoned ISO strings alone", () => {
