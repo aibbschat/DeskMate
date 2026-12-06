@@ -72,3 +72,8 @@
 - 🔴 目标：长任务里 agent **自己判断**某块没把握/可独立做，派只读子任务到后台并行跑，完成后以**新消息回灌**主会话（含自动任务），agent 接着干。不是断点续跑、不是圆桌、不是 consult 专属。
 - 链路：`delegate_task` → `coworker/orchestration/host.py:JobHost` → `deskmate/delegation.py:build_delegate_engine`（只读 subagent，PLAN，无写文件/shell/发布工具）→ finished notifier → manager `deliver_to_session`。查重/投递幂等走 side_effects 账本（`delegate-delivery:<job_id>`）；多会话路由按 `job.meta["session_id"]`，禁全局闭包。
 - 安全/边界：host.recover 只接管登记 source 的 job（automation 绑定运行时 session 不登记）；后台线程切回 loop 用 run_coroutine_threadsafe，禁工作线程直接 await；缺 host/deliver 时 build_engine 不注册工具（CLI/tests 行为不变）；禁改回同步等待。门禁 `test_delegation.py`/`test_orchestration_host.py`。
+
+## 十二、小桔大脑迁 DSH：不启动 P3（萧哥终裁 2026-12-05）
+- 🔴 口径：**证据不足，不启动 Phase 3/4**；不是「实测证明迁移无意义」。唯一一轮对照被 opencode 进程特有的 32 秒地板（现路径 17 请求首包全 31.6–33.9s，729s 里约 510s）与 DSH 任务外调用（28 次中 14 次）污染，语料无标准答案，判据 3 未跑。
+- 留：`deskmate/brain/` 脑核、端口、契约测试、覆盖率与引文机械核验（与载体无关的净收益）；DSH profile/overlay 封存不删。复活条件：≥3 次同题重复、消地板、任务内外分计、真实语料+标准答案、判据 3 实测、质量不降。口径以 `docs/ops/kill-criteria-data.md` 与方案 §8 为准。
+- 公开仓 `aibbschat/DeskMate` 中 `docs/ops/data/bench-dsh-multitool.json.gz` 含生产史料库读取摘录（萧哥 12-05 拍板：不处置）。
