@@ -15,8 +15,29 @@ from deskmate.cognitive import expressions as ex
 # ----------------------------------------------------------------------
 # 日期解析
 # ----------------------------------------------------------------------
+@pytest.fixture
+def cst_tz():
+    """把本地时区固定为东八区，使 astimezone() 日期断言与运行机器无关。
+
+    _day_of / _local_date_from_ts 的语义是「本地日期」，用 astimezone() 按
+    进程时区换算；CI 跑 UTC、开发机跑 CST，写死东八区日期会随环境漂移。
+    """
+    import os as _os
+    import time as _time
+
+    old = _os.environ.get("TZ")
+    _os.environ["TZ"] = "Asia/Shanghai"
+    _time.tzset()
+    yield
+    if old is None:
+        _os.environ.pop("TZ", None)
+    else:
+        _os.environ["TZ"] = old
+    _time.tzset()
+
+
 class TestDayOf:
-    def test_iso_with_timezone(self):
+    def test_iso_with_timezone(self, cst_tz):
         assert ex._day_of("2026-09-05T07:33:08+08:00") == "2026-09-05"
 
     def test_iso_naive(self):

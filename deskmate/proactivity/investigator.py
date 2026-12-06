@@ -64,6 +64,12 @@ def _safe_resolve(
         if root is None:
             return None
         p = (root / p).resolve()
+        # 相对路径同样要守住边界：resolve() 会吃掉 ../，穿越后可能落到 root 之外
+        # （如 workspace 在 /tmp 浅层时 "../../etc/passwd" → /etc/passwd）。
+        try:
+            p.relative_to(root)
+        except ValueError:
+            return None
     else:
         p = p.resolve()
         # 绝对路径：必须在 workspace 内；无 workspace 时限制在 base_dir/家目录内

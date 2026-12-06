@@ -24,6 +24,23 @@ from deskmate.growth.engine import GrowthEngine
 from deskmate.growth.state import save_state
 
 
+@pytest.fixture
+def cst_tz():
+    """固定本地时区为东八区：花的 date 语义是「本地日期」，CI 跑 UTC 会差一天。"""
+    import os as _os
+    import time as _time
+
+    old = _os.environ.get("TZ")
+    _os.environ["TZ"] = "Asia/Shanghai"
+    _time.tzset()
+    yield
+    if old is None:
+        _os.environ.pop("TZ", None)
+    else:
+        _os.environ["TZ"] = old
+    _time.tzset()
+
+
 # ---------------------------------------------------------------------------
 # 1. 四季 / 昼夜（确定性）
 # ---------------------------------------------------------------------------
@@ -323,7 +340,7 @@ def test_clock_log_marks_triggered(tmp_path):
 # 回归：花的日期取「发生日」，花种源不被 50 条易失窗口截断
 # ---------------------------------------------------------------------------
 
-def test_flower_date_is_local_event_date_not_discovery_date():
+def test_flower_date_is_local_event_date_not_discovery_date(cst_tz):
     """花的 date 取事件发生的本地日期，不是「被发现的那天」。
 
     回归背景：曾恒用 ``date.today()``。事件的 ts 带 UTC 偏移，跨天时段开出的
@@ -418,7 +435,7 @@ def test_garden_snapshot_water_reflects_real_log(tmp_path):
 # 回归：花的日期取「发生日」，花种源不被 50 条易失窗口截断
 # ---------------------------------------------------------------------------
 
-def test_flower_date_is_local_event_date_not_discovery_date():
+def test_flower_date_is_local_event_date_not_discovery_date(cst_tz):
     """花的 date 取事件发生的本地日期，不是「被发现的那天」。
 
     回归背景：曾恒用 ``date.today()``。事件的 ts 带 UTC 偏移，跨天时段开出的

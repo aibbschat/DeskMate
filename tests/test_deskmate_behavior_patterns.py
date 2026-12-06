@@ -21,10 +21,20 @@ def _write_event(desk: Path, kind: str, ts: float, payload: dict | None = None) 
 
 
 def _weekday_ts(y: int, m: int, d: int, h: int = 10) -> float:
-    """构造某年月日小时的 unix 时间戳。"""
+    """构造「与 (y,m,d) 同星期几、同小时」的时间戳，锚定在滚动窗口内。
+
+    原实现直接用绝对日期（2026-08-xx），随日历推移会滑出 ``mine_patterns`` 的
+    120 天滚动窗口（now - days*86400），是典型时间炸弹：今天 12-06，8-03 已
+    超期，event_count=0。现取距今 8 周的同一星期几（50~62 天前），保留调用方
+    依赖的星期语义（8-03 周一 / 8-30 周日），且最长序列（+77 天）仍在窗口内。
+    """
     import datetime
 
-    return datetime.datetime(y, m, d, h, 0, 0).timestamp()
+    target_wd = datetime.date(y, m, d).weekday()  # 0=周一
+    today = datetime.date.today()
+    days_back = 7 * 8 + (today.weekday() - target_wd)  # 50~62 天前
+    anchor = today - datetime.timedelta(days=days_back)
+    return datetime.datetime(anchor.year, anchor.month, anchor.day, h, 0, 0).timestamp()
 
 
 class TestLogEvent:

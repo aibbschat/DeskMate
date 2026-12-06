@@ -53,7 +53,9 @@ def _name_and_line(text: str) -> tuple[str, str]:
         if head and 1 <= len(head[0].strip()) <= 6:
             name = head[0].strip()
         return name, body
-    return "萧盛", "写作者（历史小说作家）"
+    # 兜底身份行也带上姓名：读不到 USER.md 时专家仍知道「作者是谁」，
+    # 否则 identity 只有「写作者（历史小说作家）」，连姓都没了。
+    return "萧盛", "萧盛，写作者（历史小说作家）"
 
 
 def author_profile(shelf: Optional[BookShelf] = None) -> str:

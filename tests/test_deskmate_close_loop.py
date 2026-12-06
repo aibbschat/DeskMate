@@ -289,6 +289,26 @@ def test_safe_resolve_relative_scoped_to_base_dir(tmp_path):
     assert res == target.resolve()
 
 
+def test_safe_resolve_relative_traversal_blocked_at_shallow_root(tmp_path):
+    """回归（CI 实测）：相对路径 resolve() 后必须仍在 root 内。
+
+    原实现只对绝对路径做 relative_to 校验；相对路径 `(root/p).resolve()` 会吃掉
+    ../，workspace 在 /tmp 浅层时 "../../etc/passwd" 落到 /etc/passwd ⇒ 穿越读取。
+    本地 mac 的 tmp 深（up3=/private）碰巧没命中，CI 的 tmp 浅（up3=/）才暴露。
+    这里在 tmp_path 内造一个浅层子目录，令 ../../ 稳定越出 workspace。
+    """
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "outside.txt"  # 在 workspace 之外、tmp_path 之内
+    outside.write_text("SECRET", encoding="utf-8")
+    # 从 ws 出发 ../outside.txt 解析后落在 tmp_path，越出 workspace
+    assert investigator._safe_resolve("../outside.txt", str(ws)) is None
+    assert investigator._safe_resolve("../outside.txt", None, str(ws)) is None
+    # 正常相对路径仍可用
+    (ws / "ok.txt").write_text("ok", encoding="utf-8")
+    assert investigator._safe_resolve("ok.txt", str(ws)) == (ws / "ok.txt").resolve()
+
+
 def test_investigator_tool_registry_complete():
     """工具注册表与实现函数一一对应。"""
     for tool_def in investigator.TOOL_DEFINITIONS:

@@ -73,11 +73,10 @@ def _bge_embed(texts: list) -> Optional[list]:
     """
     if _bge_breaker_tripped():
         return None
-    try:
-        from deskmate.memory import local_embed
-        if not local_embed.available():
-            return None
-    except Exception:  # noqa: BLE001
+    # 统一走可注入的 _L()._bge_available()：直接调 local_embed.available() 会绕过
+    # monkeypatch，且在未装 fastembed 的干净环境（CI）里恒为 False，让「正常路径」
+    # 用例无法验证。默认实现即是 local_embed.available()，语义不变。
+    if not _L()._bge_available():
         return None
 
     box: dict = {}
