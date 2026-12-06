@@ -57,6 +57,7 @@
 - 🔴 语音：豆包 host 必 `/api/v3/plan/tts/unidirectional`、结束码 20000000、只有真出音频才算音色可用（9 个 `*_uranus_bigtts`）；朗读须 turn_done 后 to_thread，非 darwin 短路；细则 §二十七。
 - 同步连通性：唯一可信=集合级对账（两端三表 sync_uuid 排序 comm 比），游标会骗人；改任一处 LWW 必查另两处；窗口外连接失败是架构预期（ALIGNED）。
 - 检索：FTS5 `search_across_dbs`（私人 search_private 标「私人资料」）；语义检索换后端须重刷全表向量、digested 无向量搜不到。细则 §十一/§二十七。
+- 🔴 确定性（2026-12-06）：从 set/dict 派生顺序的判据必须有字面兜底（dream `_topic_key` 并列缺兜底 ⇒ PYTHONHASHSEED 漂移让矛盾计数偶发 0）；`FileIndex.sync` 入口必须持 `self._lock`，禁并发直调 `_sync_unlocked`（FTS shadow 表会报 `vtable constructor failed`、file_recall 整块静默丢失）。门禁 `test_topic_key_independent_of_token_iteration_order` / `test_sync_serialized_by_instance_lock`。
 
 ## 九、已知未决
 - 权限 14 红已定性：permissions.py bypass 前置短路跳过三道地板；改安全策略须萧哥拍板；定时/自主会话 `_build_task_engine` 硬编码 BYPASS_APPROVALS。
