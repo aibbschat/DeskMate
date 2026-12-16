@@ -1,0 +1,9 @@
+# 把本地原型插件挂进 profile（不改 profile 本体，可随时摘掉）。
+- insert:
+    - id: xiaojie-recall
+      name: './index.js'
+      config:
+        diaryChars: 600
+        order: 150
+        # 只有注入的 prompt 里才有这串；任何工具/文件都读不到。
+        sentinelValue: XJ-K7Q2M9
