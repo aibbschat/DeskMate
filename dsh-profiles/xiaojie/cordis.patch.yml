@@ -1,0 +1,35 @@
+# 小桔 profile 的用户补丁层。
+# 三个本地器官服务都是 streamable-http；端口登记见
+# docs/ops/xiaojie-brain-kickoff.md（实验用 18xxx，避开默认端口）。
+#
+# 注意 loader 的语义：无 `insert` 的条目只能**改已存在的 id**；
+# 新增条目必须写成 `- insert: [...]`（见 dsh-app-boot applyEntryPatches）。
+- insert:
+    - id: mcp-novel-memory
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: novel-memory
+        transport: streamable-http
+        url: http://127.0.0.1:18094/mcp
+        failOnStartupError: true
+
+    - id: mcp-perception
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: perception
+        transport: streamable-http
+        url: http://127.0.0.1:18093/mcp
+        failOnStartupError: true
+
+    - id: mcp-brain-review
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: brain-review
+        transport: streamable-http
+        url: http://127.0.0.1:18095/mcp
+        toolCallTimeoutMs: 600000
+        failOnStartupError: true
+- id: ui-settings-general
+  name: "@deepseek-ai/dsh-client-ui-settings-general"
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
