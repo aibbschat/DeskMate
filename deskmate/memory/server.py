@@ -535,18 +535,60 @@ def diagnostics_health() -> str:
         return f"获取诊断报告失败：{e}"
 
 
+READ_ONLY_TOOLS = frozenset({
+    "memory_read",
+    "memory_full_context",
+    "memory_search",
+    "list_memory_projects",
+    "build_memory_context",
+    "memory_stats",
+    "memory_inject_trace",
+    "memory_forgot_trace",
+    "vault_read",
+    "vault_search",
+    "vault_list",
+    "diagnostics_health",
+})
+
+
+def apply_read_only(manager=None) -> list[str]:
+    """只保留读工具，返回被摘掉的工具名。
+
+    为什么要这个开关：DSH 侧的小桔只该**读**记忆。写入口留在 OpenWorker 里，
+    由用户自己的操作触发；一旦把 `memory_write` / `vault_delete` 交给模型，
+    「记忆是真相源」这条就被绕过了——模型一句「我记住了」就能改历史。
+
+    用白名单而不是黑名单：以后新加的写工具默认不会被暴露。
+    """
+    mgr = manager if manager is not None else mcp._tool_manager
+    removed = [n for n in list(mgr._tools) if n not in READ_ONLY_TOOLS]
+    for name in removed:
+        mgr.remove_tool(name)
+    return removed
+
+
 def main() -> None:
     import argparse
     parser = argparse.ArgumentParser(description="deskmate-memory MCP server")
     parser.add_argument("--transport", choices=["stdio", "sse", "streamable-http"], default="stdio",
                         help="传输模式 (default: stdio)")
     parser.add_argument("--port", type=int, default=8091, help="SSE/HTTP 端口 (default: 8091)")
+    parser.add_argument("--read-only", action="store_true",
+                        help="只暴露读工具（DSH 侧必须用这个；写入口不交给模型）")
     args = parser.parse_args()
+
+    read_only = args.read_only or os.environ.get("DESKMATE_MEMORY_READONLY") == "1"
+    if read_only:
+        removed = apply_read_only()
+        print(f"deskmate-memory: 只读模式，已摘除 {len(removed)} 个写工具：{', '.join(removed)}")
+
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:
+        # --port 必须真正生效：FastMCP 默认绑 8000。
+        mcp.settings.port = args.port
         print(f"deskmate-memory MCP server listening on port {args.port} ({args.transport})")
-        mcp.run(transport=args.transport, mount_path=f"/{args.transport}")
+        mcp.run(transport=args.transport)
 
 
 if __name__ == "__main__":

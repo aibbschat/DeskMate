@@ -35,6 +35,7 @@ REPO_PROFILE="$ROOT/dsh-profiles/${PROFILE}"
 PORT_PERCEPTION=18093
 PORT_NOVEL=18094
 PORT_REVIEW=18095
+PORT_MEMORY=18096
 
 DO_SERVE=1
 DO_STATUS=0
@@ -65,7 +66,7 @@ print_status() {
   printf 'python       %s\n' "$("$PY" -V 2>&1)"
   printf 'overlay      %s %s\n' "$OVERLAY" "$([ -f "$OVERLAY" ] && echo 存在 || echo 缺失)"
   printf '仓库 profile %s %s\n' "$REPO_PROFILE" "$([ -d "$REPO_PROFILE" ] && echo 存在 || echo 缺失)"
-  for pair in "perception:$PORT_PERCEPTION" "novel-memory:$PORT_NOVEL" "brain-review:$PORT_REVIEW"; do
+  for pair in "perception:$PORT_PERCEPTION" "novel-memory:$PORT_NOVEL" "brain-review:$PORT_REVIEW" "memory:$PORT_MEMORY"; do
     name="${pair%%:*}"; port="${pair##*:}"
     if port_up "$port"; then
       printf '  %-14s %s  up\n' "$name" "$port"
@@ -79,13 +80,14 @@ print_status() {
 # 器官服务：本机由这个脚本起，云侧走 systemd；都不作为 DSH 的子进程。
 ensure_service() {
   local name="$1" port="$2" module="$3"
+  shift 3
   if port_up "$port"; then
     say "$name 已在 $port"
     return 0
   fi
   mkdir -p "$LOG_DIR"
   say "启动 ${name}（${port}）…"
-  PYTHONPATH="$ROOT" nohup "$PY" -m "$module" --transport streamable-http --port "$port" \
+  PYTHONPATH="$ROOT" nohup "$PY" -m "$module" --transport streamable-http --port "$port" "$@" \
     >>"$LOG_DIR/$name.log" 2>&1 &
   local i
   for i in $(seq 1 40); do
@@ -104,6 +106,7 @@ start_services() {
   ensure_service perception "$PORT_PERCEPTION" deskmate.perception.server
   ensure_service novel-memory "$PORT_NOVEL" deskmate.novel_memory.server
   ensure_service brain-review "$PORT_REVIEW" deskmate.mcp.review_server
+  ensure_service memory "$PORT_MEMORY" deskmate.memory.server --read-only
 }
 
 # 仓库是 profile 的唯一源；~/.dsh 里的是部署副本。
@@ -184,6 +187,8 @@ if [ "$DO_SERVICES_ONLY" = 1 ]; then
 fi
 
 gen_overlay
+# 人物骨架：Python 侧脱敏 + 指纹校验后渲染成插件读的成品。失败不阻塞（少一段上下文而已）。
+"$PY" scripts/person_skeleton_check.py --render >/dev/null 2>&1 || say "警告：人物骨架渲染失败，本轮没有个人上下文"
 export_api_key
 isolate_home
 

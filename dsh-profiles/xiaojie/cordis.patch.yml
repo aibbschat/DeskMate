@@ -21,6 +21,15 @@
         url: http://127.0.0.1:18093/mcp
         failOnStartupError: true
 
+    - id: mcp-memory
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: memory
+        transport: streamable-http
+        url: http://127.0.0.1:18096/mcp
+        toolCallTimeoutMs: 120000
+        failOnStartupError: true
+
     - id: mcp-brain-review
       name: '@deepseek-ai/dsh-mcp-client'
       config:

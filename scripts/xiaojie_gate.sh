@@ -5,13 +5,15 @@
 #   scripts/xiaojie_gate.sh --with-services  # 器官没起就算失败
 #   scripts/xiaojie_gate.sh --quick       # 跳过 pytest（只跑插件与数据）
 #
-# 六道门：
+# 八道门：
 #   1 插件单测（每题文件一个 node --test）
 #   2 插件行数预算（E4：单插件手写 ≤300 行）
 #   3 Python 主动性测试（pytest -k "proactive or proactivity"）
 #   4 真相源只读可访问（关键表在、计数取得到）
 #   5 profile 漂移（仓库 dsh-profiles/ vs ~/.dsh/profiles/）
 #   6 器官端口（默认只报告，--with-services 才硬判定）
+#   7 记忆服务只读（模型手里不该有写工具）
+#   8 人物骨架（源一致 / 无泄漏 / 不超长 / 未被截断）
 #
 # 任何一道红，退出码非 0。离线可跑，不调 LLM，不写任何状态。
 set -uo pipefail
@@ -26,6 +28,7 @@ REPO_PROFILE="$ROOT/dsh-profiles/${PROFILE}"
 INSTALLED="$HOME/.dsh/profiles/${PROFILE}"
 DESKMATE_DIR_="${DESKMATE_DIR:-$HOME/.deskmate}"
 LOG_DIR="$LAB/logs"
+PORT_MEMORY="${PORT_MEMORY:-18096}"
 
 WITH_SERVICES=0
 QUICK=0
@@ -142,7 +145,7 @@ fi
 
 # ---------- 6 器官端口 ----------
 hdr "[6] 器官端口"
-for pair in "perception:18093" "novel-memory:18094" "brain-review:18095"; do
+for pair in "perception:18093" "novel-memory:18094" "brain-review:18095" "memory:18096"; do
   name="${pair%%:*}"; port="${pair##*:}"
   if nc -z 127.0.0.1 "$port" 2>/dev/null; then
     ok "$name $port up"
@@ -150,6 +153,50 @@ for pair in "perception:18093" "novel-memory:18094" "brain-review:18095"; do
     if [ "$WITH_SERVICES" = 1 ]; then bad "$name $port down"; else warn "${name} ${port} down（未要求硬判定）"; fi
   fi
 done
+
+# ---------- 7 记忆只读 ----------
+hdr "[7] 记忆服务只读（模型不许写真相源）"
+if ! nc -z 127.0.0.1 "$PORT_MEMORY" 2>/dev/null; then
+  warn "18096 没起，跳过（--with-services 时会算失败）"
+else
+  out="$("$PY" - <<'MEMPROBE' 2>&1
+import json, urllib.request
+BASE = "http://127.0.0.1:18096/mcp"
+ALLOW = {"memory_read","memory_full_context","memory_search","list_memory_projects",
+         "build_memory_context","memory_stats","memory_inject_trace","memory_forgot_trace",
+         "vault_read","vault_search","vault_list","diagnostics_health"}
+def rpc(payload, sid=None):
+    req = urllib.request.Request(BASE, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream",
+                 **({"Mcp-Session-Id": sid} if sid else {})})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.headers.get("Mcp-Session-Id"), r.read().decode()
+def parse(b):
+    return json.loads(b.split("data: ", 1)[1] if "data: " in b else b)
+sid, _ = rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "gate", "version": "0"}}})
+rpc({"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
+_, body = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, sid)
+names = sorted(t["name"] for t in parse(body)["result"]["tools"])
+bad = [n for n in names if n not in ALLOW]
+print(f"{len(names)} tools；" + ("写工具暴露：" + ",".join(bad) if bad else "全部只读"))
+raise SystemExit(1 if bad else 0)
+MEMPROBE
+)"
+  if [ $? -eq 0 ]; then ok "$out"; else bad "$out"; fi
+fi
+
+# ---------- 8 人物骨架 ----------
+hdr "[8] 人物骨架（P1 策略 B）"
+out="$("$PY" scripts/person_skeleton_check.py 2>&1)"
+if printf '%s' "$out" | grep -q "✓ 源一致、无泄漏、未超长"; then
+  ok "骨架干净（$(printf '%s' "$out" | grep '字数' | sed 's/字数：//')）"
+else
+  bad "骨架有问题"
+  printf '%s\n' "$out" | grep '✗' | sed 's/^/      /'
+fi
 
 # ---------- 汇总 ----------
 printf '\n%s\n' "────────────────────────────────────────"

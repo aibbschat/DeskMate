@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { apply, buildContext } from "../index.js";
+import { apply, buildContext, skeletonPathFor } from "../index.js";
 
 /** 造一个最小 deskmate home：growth blob + 一篇日记。 */
-function makeHome({ growth = true, diary = true } = {}) {
+function makeHome({ growth = true, diary = true, skeleton = "" } = {}) {
   const home = mkdtempSync(join(tmpdir(), "xj-recall-"));
   if (growth) {
     const db = new DatabaseSync(join(home, "deskmate.db"));
@@ -19,6 +19,11 @@ function makeHome({ growth = true, diary = true } = {}) {
       "2026-01-01T00:00:00+00:00",
     );
     db.close();
+  }
+  if (skeleton) {
+    // 骨架是 Python 侧渲染好的成品；插件只读，不在这里做脱敏。
+    mkdirSync(join(home, "person"), { recursive: true });
+    writeFileSync(join(home, "person", "skeleton.rendered.txt"), skeleton, "utf8");
   }
   if (diary) {
     mkdirSync(join(home, "diary"), { recursive: true });
@@ -75,4 +80,27 @@ test("插件的注册走 ctx.effect，可随卸载撤销", () => {
   assert.equal(registered[0].spec.required, true);
   assert.match(registered[0].spec.text(), /XJ-TEST02/);
   assert.deepEqual(cleaned, ["xiaojie-recall.context()"]);
+});
+
+test("人物骨架进上下文，逐字带过来", () => {
+  const body = "## 关于萧盛（你一直记得的，不用查）\n\n萧盛有两个孩子，都在上学。";
+  const text = buildContext({ home: makeHome({ skeleton: body }) });
+  assert.match(text, /关于萧盛/);
+  assert.match(text, /两个孩子，都在上学/);
+});
+
+test("骨架缺文件时静默跳过，不抛也不编", () => {
+  const text = buildContext({ home: makeHome({ growth: false, diary: false }) });
+  assert.equal(text, "");
+});
+
+test("骨架超长时截断并加省略号，不无限撑大 prompt", () => {
+  const long = "长".repeat(3000);
+  const text = buildContext({ home: makeHome({ skeleton: long }), skeletonChars: 100 });
+  assert.match(text, /长{100}…/);
+});
+
+test("骨架路径跟着 home 走，不读真实 ~/.deskmate", () => {
+  const home = makeHome();
+  assert.equal(skeletonPathFor(home), join(home, "person", "skeleton.rendered.txt"));
 });

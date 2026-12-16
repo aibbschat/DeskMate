@@ -19,6 +19,10 @@ const name = "xiaojie-recall";
 const inject = ["systemPrompt"];
 
 const DEFAULT_HOME = `${process.env.HOME || ""}/.deskmate`;
+// 人物骨架由 Python 侧渲染（脱敏 + 源指纹 + 过时告警都在那边做，只在这里读成品）。
+// 不在 JS 里重写一遍脱敏规则：两份实现必然漂移。
+// 路径跟着 config.home 走，不写死 ~/.deskmate——否则测试会读进真实隐私数据。
+const skeletonPathFor = (home) => `${home}/person/skeleton.rendered.txt`;
 
 function readGrowth(home) {
   try {
@@ -71,6 +75,18 @@ function latestDiaryExcerpt(home, maxChars) {
 const activeSentinel = (config) =>
   typeof config.sentinelValue === "string" ? config.sentinelValue : "";
 
+/** 读人物骨架。缺文件就是没有——不报错、不编内容。 */
+function readSkeleton(path, maxChars) {
+  try {
+    const text = readFileSync(path, "utf8").trim();
+    if (!text) return "";
+    const cap = Number.isFinite(maxChars) ? maxChars : 1600;
+    return text.length > cap ? `${text.slice(0, cap)}…` : text;
+  } catch {
+    return "";
+  }
+}
+
 function buildContext(config) {
   const home = config.home || DEFAULT_HOME;
   const lines = [];
@@ -88,6 +104,12 @@ function buildContext(config) {
   if (diary) {
     lines.push(`你 ${diary.date} 写的日记（最近一篇，节选）：\n${diary.body}`);
   }
+
+  const skeleton = readSkeleton(
+    config.skeletonPath || skeletonPathFor(home),
+    config.skeletonChars || 1600,
+  );
+  if (skeleton) lines.push(skeleton);
 
   if (lines.length === 0) return "";
   const sentinel = activeSentinel(config);
@@ -125,4 +147,4 @@ function apply(ctx, config = {}) {
 
 // 不导出 Config：DSH loader 会调 Config.validate()，而那要求 schemastery 实例；
 // 插件目录不带 node_modules（方便单目录分发），因此这里用普通默认值在代码里兜底。
-export { apply, buildContext, inject, name };
+export { apply, buildContext, inject, name, readSkeleton, skeletonPathFor };
