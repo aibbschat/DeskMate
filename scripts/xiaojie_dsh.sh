@@ -86,36 +86,22 @@ print_status() {
   printf 'DESKMATE_DIR %s\n' "${DESKMATE_DIR:-$HOME/.deskmate（默认，生产库，只读）}"
 }
 
-# 器官服务：本机由这个脚本起，云侧走 systemd；都不作为 DSH 的子进程。
-ensure_service() {
-  local name="$1" port="$2" module="$3"
-  shift 3
-  if port_up "$port"; then
-    say "$name 已在 $port"
-    return 0
-  fi
-  mkdir -p "$LOG_DIR"
-  say "启动 ${name}（${port}）…"
-  PYTHONPATH="$ROOT" nohup "$PY" -m "$module" --transport streamable-http --port "$port" "$@" \
-    >>"$LOG_DIR/$name.log" 2>&1 &
-  local i
-  for i in $(seq 1 40); do
-    if port_up "$port"; then
-      say "$name 就绪（${i}s）"
-      return 0
-    fi
-    sleep 1
-  done
-  say "$name 起不来，看 $LOG_DIR/$name.log"
-  tail -5 "$LOG_DIR/$name.log" >&2 || true
-  return 1
+# 器官服务由 sidecar 脚本管理（scripts/xiaojie_services.sh）：本机 nohup 脱离，
+# 云侧 systemd 拉同一入口；都不作为 DSH 的子进程。这里只 ensure。
+start_services() {
+  "$ROOT/scripts/xiaojie_services.sh" ensure
 }
 
-start_services() {
-  ensure_service perception "$PORT_PERCEPTION" deskmate.perception.server
-  ensure_service novel-memory "$PORT_NOVEL" deskmate.novel_memory.server
-  ensure_service brain-review "$PORT_REVIEW" deskmate.mcp.review_server
-  ensure_service memory "$PORT_MEMORY" deskmate.memory.server --read-only
+# P3 闸门：任何器官没起来就不启动 DSH（fail-closed）。
+# 上游 failOnStartupError:true 只拒绝该 MCP 插件激活、不中止进程（dsh 只打
+# warning 仍退出 0）；所以在入口这层用端口/进程状态硬拦，并把缺哪个说清楚。
+verify_services() {
+  local out
+  if ! out="$("$ROOT/scripts/xiaojie_services.sh" status 2>&1)"; then
+    die "器官服务未就绪，拒绝启动 DSH（fail-closed）：
+$out
+先跑 scripts/xiaojie_services.sh ensure"
+  fi
 }
 
 # 仓库是 profile 的唯一源；~/.dsh 里的是部署副本。
@@ -191,6 +177,7 @@ fi
 if [ "$DO_SERVE" = 1 ]; then
   start_services || die "器官服务没起来，闭环必然跑不通"
 fi
+verify_services
 if [ "$DO_SERVICES_ONLY" = 1 ]; then
   say "器官已就绪，按要求停在这里"
   exit 0

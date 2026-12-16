@@ -1,0 +1,19 @@
+[Unit]
+Description=小桔脑器官 MCP 服务（perception / novel-memory / brain-review / memory）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 云侧部署：把 WorkingDirectory / PY 改成本机仓库路径（示例 /opt/openworker-brain）。
+# 本地不使用 launchd；同一入口 scripts/xiaojie_services.sh 由 xiaojie_dsh.sh 调 ensure。
+WorkingDirectory=/opt/openworker-brain
+Environment=PY=/opt/openworker-brain/.venv/bin/python
+ExecStart=/bin/bash /opt/openworker-brain/scripts/xiaojie_services.sh start
+ExecStop=/bin/bash /opt/openworker-brain/scripts/xiaojie_services.sh stop
+KillMode=control-group
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
