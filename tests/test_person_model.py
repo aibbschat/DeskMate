@@ -147,7 +147,7 @@ def _make_base(tmp_path: Path) -> Path:
     )
     (life / "07-作品年表.md").write_text(
         "# 07\n\n| # | 作品 | 开始写 | 写完 | 备注 |\n|---|---|---|---|---|\n"
-        "| 16 | 《夜不收：绝命救援》 | 2024-03 | — | 待完稿 |\n"
+        "| 16 | 《夜不收：绝命救援》 | 2024-03 | 2026-12-7 | 已完稿 |\n"
         "| 20 | 《国子监秘闻录》 | 2026-07 | 写作中 | 写作中（最后修改 2026-09-01） |\n"
         "| 19 | 《大明提塘官》 | 2025-06 | 2026-06 | 已完稿，影视改编中 |\n"
         "| 18 | 《明朝简史》 | 2024-12 | 2026-03 | 已完稿 |\n",
@@ -255,7 +255,10 @@ def test_extract_reads_work_table_and_commitments(tmp_path):
     events = [e for e in res.entries if e.category == "event"]
     topics = {e.topic for e in events}
     assert "夜不收：绝命救援" in topics and "国子监秘闻录" in topics
-    assert "明朝简史" not in topics  # 已完稿且未写连载/改编，不是进行中的线
+    night = next(e for e in events if e.topic == "夜不收：绝命救援")
+    assert "已完稿" in night.content and "写完 2026-12-7" in night.content
+    assert "待完稿" not in night.content and "统一修改" not in night.content
+    assert "明朝简史" not in topics  # 已完稿且无承诺在身，不是进行中的线
     assert any("夜不收" == e.topic and "11 条" in e.content for e in events)
     promises = [e for e in res.entries if e.category == "promise"]
     assert any(e.topic == "夜不收" and "2026-12-20" in e.content for e in promises)

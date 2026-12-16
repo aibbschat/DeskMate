@@ -145,7 +145,7 @@ def _find(bullets: list[VaultBullet], file_suffix: str, anchor: str) -> VaultBul
 # ---------------------------------------------------------------------------
 
 
-def extract_from_vault(bullets: list[VaultBullet]) -> list[Entry]:
+def extract_from_vault(bullets: list[VaultBullet], *, completed_books: set[str] | None = None) -> list[Entry]:
     entries: list[Entry] = []
 
     def add(cat, topic, content, evs, **kw) -> Entry:
@@ -358,14 +358,14 @@ def extract_from_vault(bullets: list[VaultBullet]) -> list[Entry]:
             confidence=0.8,
         )
 
-    # ---- 事：作品年表里仍在途的书 ----
-    entries.extend(_extract_ongoing_books(bullets))
+    # ---- 事：作品年表里仍在途的书（+ 有承诺在身的已完稿书，记个完稿里程碑） ----
+    entries.extend(_extract_ongoing_books(bullets, completed_books or set()))
     return entries
 
 
-def _extract_ongoing_books(bullets: list[VaultBullet]) -> list[Entry]:
+def _extract_ongoing_books(bullets: list[VaultBullet], completed_books: set[str]) -> list[Entry]:
     out: list[Entry] = []
-    status_words = ("待完稿", "写作中", "改编中", "统一修改")
+    status_words = ("待完稿", "写作中", "改编中")
     for b in bullets:
         if not b.path.endswith("07-作品年表.md") or "|" not in b.text:
             continue
@@ -373,21 +373,30 @@ def _extract_ongoing_books(bullets: list[VaultBullet]) -> list[Entry]:
         if len(cells) < 4:
             continue
         status = cells[-1]
-        if not any(w in status for w in status_words):
-            continue
+        finish = cells[3] if len(cells) >= 5 else ""
         title = cells[1]
         start = cells[2]
         m = re.search(r"《([^》]+)》", title)
         if not m:
             continue
         book = m.group(1)
+        ongoing = any(w in status for w in status_words)
+        # 已完稿的书平常不进「进行中的线」；但手上有承诺在身的（commitments），
+        # 完稿本身是近期节点，记一条里程碑（如《夜不收》2026-12-7 完稿）。
+        milestone = bool(completed_books) and "已完稿" in status and any(
+            cb and cb in title for cb in completed_books
+        )
+        if not (ongoing or milestone):
+            continue
+        when = f"写完 {finish}" if finish and finish not in ("—", "-") else ""
+        tail = f"开始写 {start}" + (f"，{when}" if when else "")
         out.append(
             Entry(
                 category="event",
                 topic=book,
-                content=f"{title}：{status}；开始写 {start}。",
+                content=f"{title}：{status}；{tail}。",
                 evidence=[_ev_vault(b)],
-                subtype="在途作品",
+                subtype="在途作品" if ongoing else "完稿节点",
                 confidence=0.8,
             )
         )
@@ -785,6 +794,16 @@ def default_commitments_path(deskmate_dir: Path) -> Path:
     return Path(deskmate_dir) / "writing" / "commitments.json"
 
 
+def _commitment_books(path: Path) -> set[str]:
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(raw, list):
+        return set()
+    return {str(it.get("book") or "").strip() for it in raw if isinstance(it, dict)} - {""}
+
+
 def extract_all(
     deskmate_dir: str | Path | None = None,
     commitments_path: str | Path | None = None,
@@ -795,7 +814,7 @@ def extract_all(
     comp = Path(commitments_path).expanduser() if commitments_path else default_commitments_path(base)
     bullets = parse_vault_life(base)
     entries: list[Entry] = []
-    entries.extend(extract_from_vault(bullets))
+    entries.extend(extract_from_vault(bullets, completed_books=_commitment_books(comp)))
     entries.extend(extract_from_loved(db))
     entries.extend(extract_from_chunks(db))
     entries.extend(extract_from_emotion_log(db))
