@@ -61,6 +61,14 @@ _HIS_LAYERS = ("cognitive", "emotional")
 _HER_LAYER = "worldview"
 
 
+def worldview_context_enabled() -> bool:
+    """世界观注入开关（2026-12-16 看世界/世界观链先停掉；默认仍开以兼容单测）。
+
+    部署侧在 ~/.config/coworker/.env 设 DESKMATE_WORLDVIEW_CONTEXT=0。
+    """
+    return os.environ.get("DESKMATE_WORLDVIEW_CONTEXT", "1") != "0"
+
+
 # ---------------------------------------------------------------------------
 # P1-2 范围化注入（2026-09-26）：核心层全保 + 长尾按 query 召回
 #
@@ -359,7 +367,8 @@ def build_cognitive_context(limit: int | None = None, query: str = "") -> str:
                 him_blocks.append(t)
 
     # —— 关于她：她自己看世界长出来的看法（**不是他的**）——
-    wv = load_cognitive_profile(_HER_LAYER)
+    # 2026-12-16 看世界/世界观链先停掉：DESKMATE_WORLDVIEW_CONTEXT=0 时不注入。
+    wv = load_cognitive_profile(_HER_LAYER) if worldview_context_enabled() else None
     wv_text = format_profile(wv, limit=limit, subject="你") if wv else ""
 
     if not him_blocks and not wv_text:

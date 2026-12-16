@@ -827,16 +827,20 @@ class DeskMateMemoryManager:
                     gate_hits, is_chitchat, search_memory_files,
                 )
                 from deskmate.memory.user_fact_context import build_user_fact_context
-                from deskmate.memory.world_context import build_world_context
+                from deskmate.memory.world_context import (
+                    build_world_context,
+                    world_channel_enabled,
+                )
 
                 _light = _light_turn
                 _pool = _context_pool()
                 # 必须全用关键字：签名是 (base_dir, limit=25, query=None, *, compact=False)，
                 # 位置传参会把 query/compact 错位到 limit/query 上。
-                _futures["world"] = _pool.submit(
-                    build_world_context, self.base_dir,
-                    query=None if _light else user_message, compact=_light,
-                )
+                if world_channel_enabled():
+                    _futures["world"] = _pool.submit(
+                        build_world_context, self.base_dir,
+                        query=None if _light else user_message, compact=_light,
+                    )
                 _futures["user_fact"] = _pool.submit(
                     build_user_fact_context, self.base_dir, user_message,
                     book=_book or None,
@@ -1182,7 +1186,10 @@ class DeskMateMemoryManager:
         # 与上面各块一致：fail-open，缺失/为空不影响主记忆注入。
         try:
             from deskmate.memory.context_budget import budget_enabled, is_light_turn
-            from deskmate.memory.world_context import build_world_context
+            from deskmate.memory.world_context import (
+                build_world_context,
+                world_channel_enabled,
+            )
 
             # 2026-11-15 修「闲聊轮丢 world 块」：此前 keep_light=False 让纯寒暄轮
             # 整块拿不到她的理解/立场/防虚构硬锚——越像「跟人说话」的场合越没有她。
@@ -1195,7 +1202,9 @@ class DeskMateMemoryManager:
                     self.base_dir,
                     query=None if _light else user_message,
                     compact=_light,
-                ),
+                )
+                if world_channel_enabled()
+                else "",
             )
             if world_ctx:
                 _add("world", world_ctx, priority=48, cap=4500,

@@ -33,6 +33,16 @@ _EXTERNAL_PREFIX = "（外部"
 _SUFFIX_RE = re.compile(r"（外部·[^）]{0,20}）\s*$")
 
 
+def world_channel_enabled() -> bool:
+    """看世界链路总闸（2026-12-16 萧哥拍板先停掉）。
+
+    默认仍为开（历史单测不传环境变量），部署侧在 ~/.config/coworker/.env 里
+    设 DESKMATE_WORLD_CONTEXT=0 关闭；关闭后：L2 不再 world_search/观察/世界观沉淀，
+    聊天和 judge 上下文也不再注入 world_context。
+    """
+    return os.environ.get("DESKMATE_WORLD_CONTEXT", "1") != "0"
+
+
 def is_world_fact(fact: str) -> bool:
     """判断一条 learned_history 事实是不是「小桔看到的世界」（外部观察）。
 

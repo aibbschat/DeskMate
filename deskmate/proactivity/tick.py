@@ -556,9 +556,10 @@ class ProactiveEngine:
         # fail-open：取不到就当空，绝不拖累 tick。
         world_ctx = ""
         try:
-            from deskmate.memory.world_context import build_world_context
+            from deskmate.memory.world_context import build_world_context, world_channel_enabled
 
-            world_ctx = build_world_context(self.base_dir)
+            if world_channel_enabled():
+                world_ctx = build_world_context(self.base_dir)
         except Exception:
             world_ctx = ""
         mem_ctx = self._memory_context
