@@ -5,7 +5,7 @@
 #   scripts/xiaojie_gate.sh --with-services  # 器官没起就算失败
 #   scripts/xiaojie_gate.sh --quick       # 跳过 pytest（只跑插件与数据）
 #
-# 八道门：
+# 九道门：
 #   1 插件单测（每题文件一个 node --test）
 #   2 插件行数预算（E4：单插件手写 ≤300 行）
 #   3 Python 主动性测试（pytest -k "proactive or proactivity"）
@@ -14,6 +14,7 @@
 #   6 器官端口（默认只报告，--with-services 才硬判定）
 #   7 记忆服务只读（模型手里不该有写工具）
 #   8 人物骨架（源一致 / 无泄漏 / 不超长 / 未被截断）
+#   9 人物模型（五类各≥5条带证据；现实/虚构分区）
 #
 # 任何一道红，退出码非 0。离线可跑，不调 LLM，不写任何状态。
 set -uo pipefail
@@ -207,6 +208,17 @@ elif [ "$SKEL_SRC" -nt "$SKEL_OUT" ]; then
   warn "渲染成品比骨架旧（改过骨架没重渲染）"
 else
   ok "渲染成品就绪（$(wc -c <"$SKEL_OUT" | tr -d ' ') 字节）"
+fi
+
+# ---------- 9 人物模型 ----------
+hdr "[9] 人物模型（五类，P1）"
+out="$("$PY" scripts/person_model_probe.py --check 2>&1)"
+if printf '%s' "$out" | grep -q "结果：通过"; then
+  ok "$(printf '%s' "$out" | grep -E '条均可解析' | sed 's/^ *✓ //' | head -1)"
+  ok "$(printf '%s' "$out" | grep -E '全部为现实人物|现实人物 [0-9]+ 个|书稿角色保留' | sed 's/^ *✓ //' | tr '\n' '；' | sed 's/；$//')"
+else
+  bad "人物模型检查未通过（scripts/person_model_probe.py --check）"
+  printf '%s\n' "$out" | grep '✗' | sed 's/^/      /'
 fi
 
 # ---------- 汇总 ----------
