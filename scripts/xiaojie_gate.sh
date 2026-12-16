@@ -198,6 +198,17 @@ else
   printf '%s\n' "$out" | grep '✗' | sed 's/^/      /'
 fi
 
+# 渲染成品是插件真正读的东西：缺了或比源旧，就是「你以为她在用，其实没有」。
+SKEL_SRC="${DESKMATE_DIR:-$HOME/.deskmate}/person/skeleton.md"
+SKEL_OUT="${DESKMATE_DIR:-$HOME/.deskmate}/person/skeleton.rendered.txt"
+if [ ! -f "$SKEL_OUT" ]; then
+  warn "没有渲染成品（跑 scripts/person_skeleton_check.py --render）"
+elif [ "$SKEL_SRC" -nt "$SKEL_OUT" ]; then
+  warn "渲染成品比骨架旧（改过骨架没重渲染）"
+else
+  ok "渲染成品就绪（$(wc -c <"$SKEL_OUT" | tr -d ' ') 字节）"
+fi
+
 # ---------- 汇总 ----------
 printf '\n%s\n' "────────────────────────────────────────"
 printf '通过 %d  失败 %d  提示 %d\n' "$PASS" "$FAIL" "$WARN"

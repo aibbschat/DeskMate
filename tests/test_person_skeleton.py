@@ -8,10 +8,7 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
-
-import pytest
 
 from deskmate.person import load, skeleton_path, source_fingerprint, vault_life_dir
 
