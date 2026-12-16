@@ -136,3 +136,14 @@ test("pruneStale 顺手清掉坏行", () => {
   assert.equal(r.dropped, 1);
   assert.equal(r.kept, 1);
 });
+
+test("只给 created_at 的条目按默认 TTL 算过期（防止历史条目被倒出来）", () => {
+  const r = selectFresh([item({ created_at: NOW / 1000 - 4000 })], NOW, { ttlS: 900 });
+  assert.equal(r.deliver, null);
+  assert.equal(r.stale, 1);
+});
+
+test("created_at 新鲜、缺 expire_at 的照常投", () => {
+  const r = selectFresh([item({ created_at: NOW / 1000 - 30 })], NOW, { ttlS: 900 });
+  assert.ok(r.deliver);
+});

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "yebushou-revise",
+    "book": "夜不收",
+    "what": "自己通读一遍统一修改",
+    "promised_at": "2026-12-07",
+    "due": "2026-12-20",
+    "remind_from": "2026-12-15",
+    "status": "not_started",
+    "manifest": "/Users/xiaocheng/Documents/已出版/16.夜不收/夜不收：绝命救援.docx",
+    "checklist": "/Users/xiaocheng/OpenWorker/d505a55c-82e/夜不收_待改清单_2026-12-12.md",
+    "reason_quote": "稿子不动，修改推到下周（孩子上学、感冒好了再动）",
+    "reason_source": "待改清单 2026-12-12 抬头「状态」行",
+    "blocker_count": 11,
+    "blocker": "方也行的伤补在哪：2922 掷刀后一句代价预告，还是 2982 问「还好吗」前 3–5 句镜头",
+    "don_t_mix": "《国子监秘闻录》是另一件事，别一起问（你 12-08 自己写的：两件事分开问）"
+  }
+]

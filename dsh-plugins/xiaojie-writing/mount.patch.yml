@@ -1,0 +1,12 @@
+- insert:
+    - id: xiaojie-writing
+      name: './index.js'
+      config:
+        # 承诺 + 原因 + 卡点（唯一事实源，可手改）
+        commitmentsPath: /Users/xiaocheng/.deskmate/writing/commitments.json
+        # 到点时塞进这条队列，由 xiaojie-proactive 投递
+        queuePath: /Users/xiaocheng/.cache/xiaojie-lab/proactive-queue.jsonl
+        # 同一天同一条承诺只提醒一次
+        markerDir: /Users/xiaocheng/.cache/xiaojie-lab
+        order: 140
+        maxChars: 700

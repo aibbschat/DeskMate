@@ -111,7 +111,10 @@ function apply(ctx, config = {}) {
       }
     }
 
-    const picked = selectFresh(items, Date.now(), { max: config.maxPerTick ?? 1 });
+    const picked = selectFresh(items, Date.now(), {
+      max: config.maxPerTick ?? 1,
+      ttlS: config.ttlS,
+    });
     if (picked.invalid) log(`丢弃 ${picked.invalid} 条无效项（无 text）`);
     if (picked.stale) log(`丢弃 ${picked.stale} 条过期项（超过 TTL，不再说）`);
     if (picked.backlog) log(`丢弃 ${picked.backlog} 条积压项（一次只投一条）`);
@@ -152,16 +155,9 @@ function apply(ctx, config = {}) {
     return () => clearInterval(timer);
   }, "xiaojie-proactive.queue()");
 
-  // 首轮先对齐到文件末尾：只投递插件挂载之后写入的条目，不补历史。
-  try {
-    if (existsSync(queuePath)) {
-      const fd = openSync(queuePath, "r");
-      offset = fstatSync(fd).size;
-      closeSync(fd);
-    }
-  } catch {
-    /* 队列还不存在就算了 */
-  }
+  // 不做「对齐到文件末尾」：那会让先写队列、后挂插件的那条被静默跳过
+  // （组件挂载顺序不是我们能控制的）。历史条目由 TTL 兜——过期的在 selectFresh 里丢，
+  // 所以从 0 开始读也不会把几天前的话倒出来。
   log(`watching ${queuePath}`);
 }
 
@@ -183,6 +179,7 @@ function apply(ctx, config = {}) {
 function selectFresh(items, nowMs, opts = {}) {
   const max = Math.max(1, opts.max ?? 1);
   const nowSec = nowMs / 1000;
+  const fallbackTtl = Number.isFinite(opts.ttlS) ? opts.ttlS : 900;
   let invalid = 0;
   let stale = 0;
   const fresh = [];
@@ -195,7 +192,13 @@ function selectFresh(items, nowMs, opts = {}) {
       invalid += 1;
       continue;
     }
-    const expire = Number(item.expire_at);
+    // 优先用生产者给的 expire_at；只给了 created_at 的按默认 TTL 推算。
+    // 两者都没有（手写调试项）才视为不过期。
+    let expire = Number(item.expire_at);
+    if (!Number.isFinite(expire)) {
+      const created = Number(item.created_at);
+      expire = Number.isFinite(created) ? created + fallbackTtl : NaN;
+    }
     if (Number.isFinite(expire) && nowSec > expire) {
       stale += 1;
       continue;
