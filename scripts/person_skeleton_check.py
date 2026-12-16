@@ -64,7 +64,15 @@ def main() -> int:
         tmp = out.with_suffix(".tmp")
         tmp.write_text(sk.render() + "\n", encoding="utf-8")
         tmp.replace(out)
-        print(f"✓ 已渲染 → {out}（{len(sk.render())} 字）")
+        # 脱敏名单同步成机器可读小文件：插件只读它来过滤人物模型摘要，
+        # 不在 JS 里重写脱敏规则（单一源仍是 skeleton.md 的 redact 段）。
+        import json as _json
+
+        redact_out = path.with_name("redact.json")
+        redact_tmp = redact_out.with_suffix(".tmp")
+        redact_tmp.write_text(_json.dumps(sk.redact, ensure_ascii=False), encoding="utf-8")
+        redact_tmp.replace(redact_out)
+        print(f"✓ 已渲染 → {out}（{len(sk.render())} 字）；脱敏名单 {len(sk.redact)} 个 → {redact_out.name}")
 
     if args.show:
         print("\n" + "─" * 60)

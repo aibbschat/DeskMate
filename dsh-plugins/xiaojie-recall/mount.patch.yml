@@ -4,6 +4,8 @@
       name: './index.js'
       config:
         diaryChars: 600
+        modelChars: 320
+        maxChars: 1200
         order: 150
         # 只有注入的 prompt 里才有这串；任何工具/文件都读不到。
         sentinelValue: XJ-K7Q2M9
