@@ -103,12 +103,23 @@ def _call_llm(prompt: str, model: str | None = None, max_tokens: int = 1000) -> 
                 '"suggestion_type": "no_key", "suggestion_content": "", '
                 '"reasoning": "未配置 LLM provider，跳过 LLM 推理"}'
             )
-        return chat(
-            system="你是桌面 AI 助手的判断模块，严格按照要求的 JSON 格式输出。",
+        sys_prompt = "你是桌面 AI 助手的判断模块，严格按照要求的 JSON 格式输出。"
+        text = chat(
+            system=sys_prompt,
             user=prompt,
             temperature=0.3,
             max_tokens=max_tokens,
         )
+        if not (text or "").strip():
+            # 推理模型可能把预算全花在 reasoning 上，content 为空。
+            # 加大输出预算重试一次（与审校路径同一做法；不碰模型内部参数）。
+            text = chat(
+                system=sys_prompt,
+                user=prompt,
+                temperature=0.3,
+                max_tokens=max(max_tokens, 6000),
+            )
+        return text
     except Exception as e:
         return (
             '{"should_act": false, "confidence": 0.0, '

@@ -1,7 +1,7 @@
 # 主动性闭环验证：Python 判断 → DSH 投递 → 聊天框说话
 
 日期：2026-12-16
-状态：**机制已通，观感有一个必须修的点**
+状态：**机制已通（含判断层），观感有一个必须修的点**
 证据截图：`docs/ops/data/proactive-loop.jpeg`
 
 ---
@@ -100,10 +100,45 @@ session 没打开时 `followup` 跑一轮也没人看。现在的原型只是不
 截图里第一轮自我介绍就是"我是二蛋"。这与主动性无关，仍需 `scripts/run_xiaojie_dsh.sh`
 的影子 `DSH_HOME` 解决。
 
-### 4.4 触发时机
+### 4.4 触发时机（已接上，见 §4.5）
 
-现在是人手动往队列写。下一步才是把 `deskmate/proactivity` 的 tick（5 分钟心跳 + judge/disturb）
-接上：判断该说话了 → 写队列。
+原来是人手动往队列写；现在由 `scripts/proactivity_bridge.py` 跑一次真正的 tick，
+判定该说话才写队列。仍缺的是**节奏**：脚本故意不含 sleep，由外部调度决定多久跑一次。
+
+### 4.5 判断层已接上：`scripts/proactivity_bridge.py`
+
+一次 tick = 判断层原样跑一遍 + 只在 `action=suggest` 时写一行队列。实测两次真实判定：
+
+| 场景 | 判定 | 投递 | 聊天框 |
+|---|---|---|---|
+| 无矛盾（正在写代码） | `no_action`，理由是「专注度较高，应克制打扰」 | 无 | — |
+| 张三第 2 章 40 岁 / 第 4 章 45 岁 | `suggest`，`character_inconsistency`，置信度 0.98 | 一条 | 小桔说出来了 |
+
+关键点：**判断与说话是两段，句子不是照抄判断结果。** 判断层给的是要点
+（「第2章40岁，第4章45岁，请统一」），聊天框里那句是模型在触发轮里重新组织的。
+
+三层各自的职责没有混：
+
+| 层 | 谁做 | 是否改动 |
+|---|---|---|
+| 判不判断说话 | `deskmate/proactivity` judge + disturb + confidence + ledger | **一行没改逻辑** |
+| 写不写队列 | `scripts/proactivity_bridge.py` | 新文件，只做搬运 |
+| 怎么送达 | `dsh-plugins/xiaojie-proactive` | 两段式 inject + followup |
+
+顺手修的一个真 bug（`deskmate/proactivity/judge.py`）：`minimax-m3.1-flash` 这类推理模型
+会把 `max_tokens` 全花在 reasoning 上、content 为空，原实现只调一次，于是报
+「无法解析 LLM 响应」。改成 **content 为空时加大输出预算重试一次**（与审校路径同一做法），
+不碰模型内部参数。单测 `tests/test_proactivity_judge_retry.py` 覆盖三条：空返回重试、
+非空只调一次、纯空白也重试。
+
+**调试入口**（仅供验证链路，正式调度不传）：`--dry-run` 只判定不投递、`--json` 打印完整判定、
+`--skip-activity-check` / `--ignore-focus` 绕过活跃度与深专注拦截、
+`--memory-context` / `--project-context` 塞情境。
+
+**沙箱守卫**：状态目录必须落在 `~/.cache/xiaojie-lab` 下，否则直接 `SystemExit`。
+tick 会写成长/日记/台账/防打扰状态；跑进 `~/.deskmate` 就是往生产数据里写测试判定。
+
+**还没做**：调度节奏（cron / sidecar 循环）、无人值守时的未读呈现。
 
 ---
 

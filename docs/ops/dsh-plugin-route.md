@@ -217,3 +217,9 @@ dsh --profile xiaojie-headless \
   "回答三项，用顿号分隔：本轮暗号、我的成长等级、你对我的亲密度。不要解释。"
 # 期望：XJ-K7Q2M9、Lv.12、100
 ```
+
+5. **判断层已接上（2026-12-16）**：`scripts/proactivity_bridge.py` 跑一次真正的 `deskmate/proactivity`
+   tick，只在 `action=suggest` 时往 DSH 队列写一行。实测两次：无矛盾 → `no_action`（理由「专注度高，
+   应克制」）；张三年龄前后矛盾 → `suggest`（0.98）→ 聊天框里小桔说了出来。
+   判断层逻辑**一行没改**，只是补了推理模型空返回的重试。
+   还差：调度节奏、无人值守未读。详见 `docs/ops/proactive-loop-verification.md` §4.5。
