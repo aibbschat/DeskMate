@@ -63,21 +63,42 @@
 
 ## 3. 代码
 
+三层各自的文件，改动面互不重叠：
+
+| 层 | 文件 | 职责 |
+|---|---|---|
+| 判断 | `deskmate/proactivity/` | judge / disturb / confidence / ledger（**逻辑未改**） |
+| 搬运 | `deskmate/proactivity/dsh_queue.py` | TickResult → 一行 JSONL，带过期时间 |
+| 调度 | `coworker/server/manager.py` | scheduler 每 30s 一跳，双写 GUI 卡片 + DSH 队列 |
+| 送达 | `dsh-plugins/xiaojie-proactive/index.js` | 读队列 → inject 要点 + followup 触发 |
+
 `dsh-plugins/xiaojie-proactive/`
 
 - 监听 `~/.cache/xiaojie-lab/proactive-queue.jsonl`（一行一个 JSON）
 - 每 1500ms 增量读取，只消费完整行
-- 没有打开的 session 时**不推进 offset**，等界面打开再投（避免静默丢消息）
+- 过期不投：`expire_at` 过了就丢（「我刚发现」超过一刻钟就是撒谎）
+- 一次只投一条：同时两条以上没过期 → 留最新，其余记积压丢弃
+- 没有打开的 session 时**不推进 offset**，但会摘掉文件里的过期项（tmp + rename），
+  避免文件无限长、也避免他回来时倒一堆旧建议
 - 每次投递前打日志：`agents(roots)=[...] status`，便于归因
 - 注册走 `ctx.effect`，可随卸载撤销
 
 队列协议：
 
 ```json
-{"context": "模型可见的要点（inject）", "text": "[PROACTIVE] 触发指令（followup）", "summary": "UI 摘要"}
+{
+  "created_at": 1700000000.0,
+  "expire_at": 1700000900.0,
+  "context": "模型可见的要点（inject）",
+  "text": "[PROACTIVE] 触发指令（followup）",
+  "summary": "UI 摘要",
+  "kind": "character_inconsistency",
+  "confidence": 0.98
+}
 ```
 
 `text` 是唯一必需的；`context` 缺省时退化为单段式（会触发上面第 1 个问题，仅调试用）。
+`expire_at` 缺省视为不过期（手写调试项不必带时间戳）。
 
 ---
 
@@ -89,10 +110,18 @@
 要改成"小桔想找你说句话"这种轻量一行，需要写 `client-ui` 侧插件。
 这是"像铁蛋"和"像系统通知"的分界线。
 
-### 4.2 无人值守（必须）
+### 4.2 无人值守（已处理过期，未读仍缺）
 
-session 没打开时 `followup` 跑一轮也没人看。现在的原型只是不丢队列，但"关闭期间攒了几条、
-下次打开怎么呈现"没有设计。小桔的 `ledger.record_suggestion_delivery` 有送达记录，可以接上做未读。
+session 没打开时 `followup` 跑一轮也没人看。现在有三条明确行为（2026-12-16 补）：
+
+1. 队列项带 `expire_at`（默认 TTL 900s，`DESKMATE_DSH_TTL_S` 可调）。开着界面时过期项直接丢。
+2. 没有打开的 session 时，插件把**过期项从文件里摘掉**（tmp + rename 重写），TTL 内的留着——
+   既不让文件无限长，也不在他回来时倒一堆旧建议。
+3. 同时有两条以上没过期 → 只投最新一条，其余记「积压」丢弃。那不是延迟，是上游开得太密，
+   该修的是 disturb/去重，不是在送达层排队倒给用户。
+
+仍未做：**未读呈现**。关闭期间 TTL 内攒下的建议，现在打开就立刻说；如果要「先显示有几条没说」，
+得接 `ledger` 的送达记录做未读角标。
 
 ### 4.3 人格污染（独立问题）
 
@@ -139,6 +168,56 @@ session 没打开时 `followup` 跑一轮也没人看。现在的原型只是不
 tick 会写成长/日记/台账/防打扰状态；跑进 `~/.deskmate` 就是往生产数据里写测试判定。
 
 **还没做**：调度节奏（cron / sidecar 循环）、无人值守时的未读呈现。
+
+### 4.6 调度已接上真实感知（2026-12-16 晚）
+
+上一版是「另起一个循环」，那是错的。`coworker/server/manager.py` 的 scheduler 里本来就有：
+
+```
+make_extra_tick(ProactiveEngine) → 每 30s 一跳
+  ├─ 90 秒内用户刚聊过 → 整轮让路（background.py: should_skip_background_tick）
+  ├─ engine.tick(allow_interactive=False)     ← 真实感知 + judge
+  ├─ 心跳落盘（ticks_today / judge_calls_today / last_skip_reason）
+  ├─ _broadcast_deskmate_suggestion(result)   ← 建议去 GUI 卡片（现役通道，未动）
+  └─ AgencyEngine.tick                        ← L2 自主层
+```
+
+所以正确做法是**换出口而不是新建进程**：在同一次判定后多推一条进 DSH 队列。
+
+```
+result = await tick()
+if result is not None:
+    await self._broadcast_deskmate_suggestion(result)   # 保留
+    self._forward_to_dsh_queue(result)                  # 新增，双写
+```
+
+白拿：30s 节奏、90 秒让路、心跳可见性、异常隔离、`allow_interactive=False` 的纪律。
+
+三个刻意的取舍：
+
+| 决定 | 原因 |
+|---|---|
+| 双写，不替换 GUI 卡片 | 卡片是现役通道，拿线上功能赌原型不划算 |
+| 台账仍只由 broadcast 写一行 | 两处各写一遍会出两行，「同一条建议合并」的纪律就废了 |
+| 转发吞掉一切异常 | 队列写失败只是少说一句话；抛出去会让整轮 scheduler 挂 |
+
+观测数据本来就有：`proactive_ledger`（`created_at` / `kind` / `content` / `confidence` /
+`status` / `delivery_channel`）。一天后一条 SQL 就能答「开几次口、什么类型、多少把握」。
+
+**验证窗口的修正**：「跑一晚上」是错的——笔记本不会开一夜，而且夜里是她的静默期
+（`disturb` 夜间不打扰 + 深夜没有活动信号），跑一晚大概率 0 次判定、0 次开口，
+学不到东西还会被误读成「没有主动性」。有效窗口是**你写书的那两小时**：只有那时
+`perception` 才有正文、`bible` 才有可比对的设定。不用连续，正常用，它就在跑。
+
+判据（先定，免得事后找理由）：
+
+| 判据 | 阈值 |
+|---|---|
+| 开口频次 | ≤ 3 条/天，超了就是烦不是主动 |
+| 能不能指依据 | 每条落到具体正文/圣经，空泛关怀算失败 |
+| 有没有她自己发现的 | ≥ 1 条，且不是我喂的上下文 |
+| 工具调用 | 0 次（两段式硬指标） |
+| 静默质量 | 抽 3 条 `no_action`，理由要说得通 |
 
 ---
 

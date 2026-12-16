@@ -24,15 +24,10 @@ import os
 import sys
 from pathlib import Path
 
+from deskmate.proactivity.dsh_queue import build_item
+
 LAB = (Path.home() / ".cache" / "xiaojie-lab").resolve()
 DEFAULT_QUEUE = LAB / "proactive-queue.jsonl"
-
-# 触发文案：必须是「不是任务」的指令，否则模型会把要点当成待办去执行
-# （见 docs/ops/proactive-loop-verification.md 的单段式/两段式对照）。
-TRIGGER = (
-    "[PROACTIVE] 这是你想对萧哥主动说的一句话，不是任务。"
-    "直接用一两句自然的话说出来，不要调用任何工具，不要搜索文件，不要列计划。"
-)
 
 
 def _guard_state_dir(raw: str) -> Path:
@@ -48,43 +43,6 @@ def _guard_state_dir(raw: str) -> Path:
             "主动性 tick 会写成长/日记/台账；先指向沙箱，别碰生产。"
         )
     return resolved
-
-
-def build_payload(result: dict) -> dict | None:
-    """TickResult.to_dict() → DSH 队列项。只在 action=suggest 时产出。"""
-    if result.get("action") != "suggest":
-        return None
-    content = str(result.get("suggestion_content") or "").strip()
-    if not content:
-        return None
-    stype = str(result.get("suggestion_type") or "generic")
-    reasoning = str(result.get("reasoning") or "").strip()
-    confidence = result.get("confidence")
-    doing = str(result.get("what_user_doing") or "").strip()
-
-    context_lines = [
-        "你现在想主动对萧哥说一件事。",
-        f"类型：{stype}。",
-        f"你想说的要点：{content}",
-    ]
-    if reasoning:
-        context_lines.append(f"你这么想的理由：{reasoning}")
-    if doing:
-        context_lines.append(f"你观察到他在做什么：{doing}")
-    if isinstance(confidence, (int, float)):
-        context_lines.append(f"你自己的把握程度：{float(confidence):.2f}。")
-
-    return {
-        "context": "\n".join(context_lines),
-        "text": TRIGGER,
-        "summary": content[:60],
-        # 桥接层自己用，不写给 DSH
-        "_meta": {
-            "suggestion_type": stype,
-            "confidence": confidence,
-            "finding_key": result.get("finding_key", ""),
-        },
-    }
 
 
 def main() -> int:
@@ -134,16 +92,16 @@ def main() -> int:
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
 
+    # to_dict() 不含台账锚点，单独取出来给送达凭证用。
     if result.judgment is not None:
         payload["finding_key"] = getattr(result.judgment, "finding_key", "") or ""
 
-    item = build_payload(payload)
+    item = build_item(payload)
     if item is None:
         if not args.json:
             print(f"no_action：{payload.get('reason') or payload.get('action')}", file=sys.stderr)
         return 1 if args.wait_for_suggest else 0
 
-    meta = item.pop("_meta")
     if args.dry_run:
         print("[dry-run] 会投递：")
         print(json.dumps(item, ensure_ascii=False, indent=2))
@@ -155,10 +113,10 @@ def main() -> int:
     record_suggestion_delivery(
         base,
         content=item["summary"],
-        suggestion_type=meta["suggestion_type"],
+        suggestion_type=item["kind"],
         reasoning="",
-        confidence=float(meta["confidence"] or 0.0),
-        target=meta.get("finding_key", ""),
+        confidence=float(item["confidence"] or 0.0),
+        target=payload.get("finding_key", ""),
         delivery_channel="dsh_followup",
     )
 

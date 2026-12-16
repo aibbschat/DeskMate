@@ -6550,6 +6550,10 @@ class SessionManager:
                 result = await tick()
                 if result is not None:
                     await self._broadcast_deskmate_suggestion(result)
+                    # DSH 送达（2026-12-16）：同一次判定双写。GUI 卡片那条路保持不动，
+                    # 多推一条进 DSH 队列，由 dsh-plugins/xiaojie-proactive 在聊天框里
+                    # 变成「她主动说一句」。台账仍只由上面那处写一行，这里只搬运。
+                    self._forward_to_dsh_queue(result)
             except Exception:
                 logging.exception("deskmate proactive background tick failed")
 
@@ -6721,6 +6725,28 @@ class SessionManager:
                     logging.exception("broadcast deskmate suggestion failed for %s", sid)
         except Exception:
             logging.exception("broadcast deskmate suggestion failed")
+
+    def _forward_to_dsh_queue(self, result) -> None:
+        """把一次 tick 的建议推进 DSH 队列（尽力而为，绝不影响上面那条广播）。
+
+        为什么放在 manager 而不是别处：这是**唯一**同时握着「真实感知结果」和
+        「进程内被关掉也不怕」的位置——scheduler 每 30s 一跳，本进程活着它就活着。
+        另起一个循环/进程会重复调度、绕过 90 秒让路窗口、也让心跳看不见这一段。
+
+        为什么双写而不是替换：GUI 卡片那条路是现役通道（小桔浮层在用），
+        换掉就是拿线上功能赌一个原型。等 DSH 侧稳了再收。
+        """
+        try:
+            from deskmate.proactivity.dsh_queue import enqueue
+
+            item = enqueue(result)
+            if item is not None:
+                logging.debug(
+                    "deskmate suggestion queued for dsh: %s", item.get("summary", "")
+                )
+        except Exception:
+            # 送达失败配不上影响 tick：队列丢了只是少说一句话，抛出去会让整轮 scheduler 挂。
+            logging.exception("deskmate dsh queue forward failed")
 
     def mark_running(self, session_id: str) -> None:
         self._running_sessions.add(session_id)

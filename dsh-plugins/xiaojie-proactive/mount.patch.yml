@@ -4,3 +4,5 @@
       config:
         queuePath: /Users/xiaocheng/.cache/xiaojie-lab/proactive-queue.jsonl
         intervalMs: 1500
+        # 一次只投一条：同时有两条以上没过期，是上游开得太密，不是这里排队倒给用户。
+        maxPerTick: 1

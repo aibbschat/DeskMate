@@ -223,3 +223,11 @@ dsh --profile xiaojie-headless \
    应克制」）；张三年龄前后矛盾 → `suggest`（0.98）→ 聊天框里小桔说了出来。
    判断层逻辑**一行没改**，只是补了推理模型空返回的重试。
    还差：调度节奏、无人值守未读。详见 `docs/ops/proactive-loop-verification.md` §4.5。
+
+6. **调度已接上真实感知（2026-12-16 晚）**：不另起循环——`coworker/server/manager.py` 的
+   scheduler 本来就有 30s 一跳的 proactive tick（90 秒让路、心跳落盘、异常隔离）；
+   在同一次判定后多推一条进 DSH 队列即可。搬运逻辑抽到 `deskmate/proactivity/dsh_queue.py`
+   （判断层逻辑一行没改），队列项带 `expire_at`（默认 15 分钟），插件侧过期不投、
+   一次只投一条、无 session 时摘掉过期项。
+   **验证窗口修正**：不跑一晚——夜里是静默期、也没有活动信号；有效窗口是写书的那两小时。
+   判据：≤3 条/天、每条能指依据、≥1 条非投喂、0 次工具调用、静默理由说得通。

@@ -8,12 +8,26 @@
 //   followup 会排队一个**独立轮**并唤醒 driver —— 这才是「主动说话」。
 //   inject 只补上下文不唤醒；steer 是打断正在进行的轮。三个语义别混。
 //
-// 队列协议（一行一个 JSON）：
-//   {"text": "要投递的模型可见文本", "summary": "UI 里一行摘要（可选）", "ts": 1700000000}
+// 队列协议（一行一个 JSON，由 deskmate/proactivity/dsh_queue.py 产出）：
+//   {
+//     "created_at": 1700000000.0,   // 秒
+//     "expire_at":  1700000900.0,   // 秒；过了这个时间就不该再说
+//     "context":     "模型可见的要点（走 inject）",
+//     "text":        "触发指令（走 followup）",
+//     "summary":     "UI 里一行摘要",
+//     "kind":        "character_inconsistency",
+//     "confidence":  0.98
+//   }
 //
-// 这是原型：没有去重、没有跨重启偏移持久化。正式版要把 offset 落盘。
+// 两条纪律（2026-12-16 补）：
+//   1. 过期不投。界面没开的时候建议会攒着，等打开再原样倒出来不是主动，是刷屏。
+//      「我刚发现」超过一刻钟就是撒谎。
+//   2. 一次只投一条。同时有两条以上没过期，说明判断层在短时间里反复开口——
+//      那是要修上游（disturb/去重），不是在这里排队倒给用户看。
+//
+// 这是原型：offset 未持久化（重启会从文件末尾重新对齐，不补历史）。
 
-import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 
 const name = "xiaojie-proactive";
@@ -76,45 +90,60 @@ function apply(ctx, config = {}) {
     const agent = pickAgent();
     log(`agents(roots)=[${ctx.agents.roots().map(describe).join(", ")}] all=[${ctx.agents.list().map(describe).join(", ")}]`);
     if (!agent) {
-      // 没有打开的 session 就**不推进 offset**，等界面打开再投，避免静默丢消息。
+      // 没有打开的 session：不投递，但把过期项从文件里摘掉——否则文件会无限长，
+      // 而且等他回来时全是被 TTL 判死的旧建议。TTL 内的保留，回来还说得出。
+      const pruned = pruneStale(queuePath, Date.now());
+      if (pruned.dropped) {
+        log(`无 session：摘掉 ${pruned.dropped} 条过期项，保留 ${pruned.kept} 条`);
+        offset = pruned.bytes;
+      }
       log(`队列有 ${read.lines.length} 条，但当前没有打开的 session，暂不投递`);
       return;
     }
     offset = read.offset;
 
+    const items = [];
     for (const line of read.lines) {
-      let item;
       try {
-        item = JSON.parse(line);
+        items.push(JSON.parse(line));
       } catch {
         log(`跳过坏行: ${line.slice(0, 80)}`);
-        continue;
       }
-      const text = String(item.text ?? "").trim();
-      if (!text) continue;
-      const summary = String(item.summary ?? text).slice(0, 120);
-      try {
-        // 两段式：要点走 inject（模型可见、不唤醒、不进正文），
-        // 只有一行极简触发走 followup（唤醒并产生一轮）。
-        // 目的：聊天框里主角是小桔说的话，而不是一条"任务请求"。
-        if (item.context) {
-          agent.inject(
-            createUserMessage({
-              content: [{ type: "text", text: String(item.context) }],
-              source: { kind: "xiaojie-proactive", form: "recall" },
-            }),
-          );
-        }
-        agent.followup(
+    }
+
+    const picked = selectFresh(items, Date.now(), { max: config.maxPerTick ?? 1 });
+    if (picked.invalid) log(`丢弃 ${picked.invalid} 条无效项（无 text）`);
+    if (picked.stale) log(`丢弃 ${picked.stale} 条过期项（超过 TTL，不再说）`);
+    if (picked.backlog) log(`丢弃 ${picked.backlog} 条积压项（一次只投一条）`);
+    if (!picked.deliver) return;
+
+    const item = picked.deliver;
+    const text = String(item.text).trim();
+    const summary = String(item.summary ?? text).slice(0, 120);
+    try {
+      // 两段式：要点走 inject（模型可见、不唤醒、不进正文），
+      // 只有一行极简触发走 followup（唤醒并产生一轮）。
+      // 目的：聊天框里主角是小桔说的话，而不是一条"任务请求"。
+      if (item.context) {
+        agent.inject(
           createUserMessage({
-            content: [{ type: "text", text }],
-            source: { kind: "xiaojie-proactive", form: "notice", summary },
+            content: [{ type: "text", text: String(item.context) }],
+            source: { kind: "xiaojie-proactive", form: "recall" },
           }),
         );
-        log(`已投递一轮 -> ${describe(agent)}: ${summary}`);
-      } catch (e) {
-        log(`投递失败: ${e}`);
       }
+      agent.followup(
+        createUserMessage({
+          content: [{ type: "text", text }],
+          source: { kind: "xiaojie-proactive", form: "notice", summary },
+        }),
+      );
+      const age = Number.isFinite(Number(item.created_at))
+        ? `${Math.round(Date.now() / 1000 - Number(item.created_at))}s 前判定`
+        : "无时间戳";
+      log(`已投递一轮 -> ${describe(agent)}（${item.kind ?? "?"}，${age}）: ${summary}`);
+    } catch (e) {
+      log(`投递失败: ${e}`);
     }
   };
 
@@ -136,4 +165,98 @@ function apply(ctx, config = {}) {
   log(`watching ${queuePath}`);
 }
 
-export { apply, inject, name };
+/**
+ * 从一批队列项里挑出这次真正该投的那一条。
+ *
+ * 纯函数，不碰 ctx / 文件，便于单测。三条规则按顺序：
+ *   1. 没有 text 的丢掉（坏行）；
+ *   2. expire_at 已过 → 过期，丢弃；
+ *   3. 还剩多条 → 只留**最新**一条，其余记积压丢弃。
+ *
+ * expire_at 缺省视为不过期：手写调试项不必带时间戳。
+ *
+ * @param {unknown[]} items 已 JSON.parse 的队列项
+ * @param {number} nowMs   Date.now()
+ * @param {{max?: number}} [opts]
+ * @returns {{deliver: any|null, stale: number, backlog: number, invalid: number}}
+ */
+function selectFresh(items, nowMs, opts = {}) {
+  const max = Math.max(1, opts.max ?? 1);
+  const nowSec = nowMs / 1000;
+  let invalid = 0;
+  let stale = 0;
+  const fresh = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") {
+      invalid += 1;
+      continue;
+    }
+    if (!String(item.text ?? "").trim()) {
+      invalid += 1;
+      continue;
+    }
+    const expire = Number(item.expire_at);
+    if (Number.isFinite(expire) && nowSec > expire) {
+      stale += 1;
+      continue;
+    }
+    fresh.push(item);
+  }
+  if (fresh.length <= max) {
+    return { deliver: fresh[0] ?? null, stale, backlog: 0, invalid };
+  }
+  // 多的那几条不是「晚点再说」，是上游开得太密。留最新一条，其余记积压。
+  return {
+    deliver: fresh[fresh.length - 1],
+    stale,
+    backlog: fresh.length - max,
+    invalid,
+  };
+}
+
+/**
+ * 没有打开的 session 时，把过期的条目从队列文件里摘掉。
+ *
+ * 为什么需要：界面不开的时候建议会一直攒着，如果只「不投递、不推进 offset」，
+ * 文件会无限长，而它们全都已经是过期项。这里保留 TTL 内的（等他回来还说得出），
+ * 丢掉过期的（再说就是撒谎），并返回新的文件字节数供 offset 对齐。
+ *
+ * 写法是 tmp + rename：投递方可能同时追加，半截文件比丢几条更糟。
+ *
+ * @param {string} path
+ * @param {number} nowMs
+ * @returns {{kept: number, dropped: number, bytes: number}}
+ */
+function pruneStale(path, nowMs) {
+  if (!existsSync(path)) return { kept: 0, dropped: 0, bytes: 0 };
+  const raw = readFileSync(path, "utf8");
+  const nowSec = nowMs / 1000;
+  const kept = [];
+  let dropped = 0;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let item;
+    try {
+      item = JSON.parse(line);
+    } catch {
+      dropped += 1; // 坏行留着只会每次都被跳过，直接清掉
+      continue;
+    }
+    const expire = Number(item?.expire_at);
+    if (Number.isFinite(expire) && nowSec > expire) {
+      dropped += 1;
+      continue;
+    }
+    kept.push(line);
+  }
+  if (dropped === 0) {
+    return { kept: kept.length, dropped: 0, bytes: Buffer.byteLength(raw, "utf8") };
+  }
+  const body = kept.length ? kept.join("\n") + "\n" : "";
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, body, "utf8");
+  renameSync(tmp, path);
+  return { kept: kept.length, dropped, bytes: Buffer.byteLength(body, "utf8") };
+}
+
+export { apply, inject, name, selectFresh, readNewLines, pruneStale };
