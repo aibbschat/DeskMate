@@ -1,0 +1,6 @@
+- insert:
+    - id: xiaojie-proactive
+      name: './index.js'
+      config:
+        queuePath: /Users/xiaocheng/.cache/xiaojie-lab/proactive-queue.jsonl
+        intervalMs: 1500
