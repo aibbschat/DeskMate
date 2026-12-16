@@ -365,7 +365,7 @@ def extract_from_vault(bullets: list[VaultBullet]) -> list[Entry]:
 
 def _extract_ongoing_books(bullets: list[VaultBullet]) -> list[Entry]:
     out: list[Entry] = []
-    status_words = ("待完稿", "写作中", "改编中")
+    status_words = ("待完稿", "写作中", "改编中", "统一修改")
     for b in bullets:
         if not b.path.endswith("07-作品年表.md") or "|" not in b.text:
             continue
@@ -493,7 +493,7 @@ LOVED_SPECS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "event",
         "夜不收",
         "作品动态",
-        "《夜不收》影视公司要版权改编 AI 剧，但书还没写完（2026-10-29 日记）。",
+        "《夜不收》影视公司要版权改编 AI 剧；2026-10-29 日记里写当时书还没写完。",
         "",
     ),
 )
