@@ -22,7 +22,16 @@ CANONICAL_TYPES = frozenset({
     "emotional_care",
     "self_expression",
     "task_reminder",
+    "date_reminder",
+    "relationship_recall",
+    "old_story_recall",
     "generic",
+})
+
+_HUMAN_TRIGGER_TYPES = frozenset({
+    "date_reminder",
+    "relationship_recall",
+    "old_story_recall",
 })
 
 _WRITING_TYPES = frozenset({
@@ -99,6 +108,8 @@ def thresholds_for(suggestion_type: str) -> tuple[float, float]:
     入的阈值对它们无效——这里仍返回通用值，仅作文档与单测口径。
     """
     t = normalize_suggestion_type(suggestion_type)
+    if t in _HUMAN_TRIGGER_TYPES:
+        return (0.6, 0.6)
     if t in _WRITING_TYPES:
         return (0.65, 0.45)
     return (0.8, 0.5)

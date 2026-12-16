@@ -84,6 +84,7 @@ def build_item(
     confidence = payload.get("confidence")
     doing = str(payload.get("what_user_doing") or "").strip()
 
+    evidence = str(payload.get("evidence") or "").strip()
     context_lines = [
         "你现在想主动对萧哥说一件事。",
         f"类型：{stype}。",
@@ -91,6 +92,8 @@ def build_item(
     ]
     if reasoning:
         context_lines.append(f"你这么想的理由：{reasoning}")
+    if evidence:
+        context_lines.append(f"依据（说出具体来源，别说空话「我记得」）：{evidence}")
     if doing:
         context_lines.append(f"你观察到他在做什么：{doing}")
     if isinstance(confidence, (int, float)):
@@ -108,6 +111,7 @@ def build_item(
         "summary": content[:60],
         "kind": stype,
         "confidence": confidence if isinstance(confidence, (int, float)) else None,
+        "evidence": evidence,
     }
 
 

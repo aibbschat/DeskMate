@@ -68,11 +68,16 @@ def record_tick(
     day = _today()
     data = _read(_path(base_dir))
     ticks = int(data.get("ticks_today") or 0) + 1 if data.get("ticks_date") == day else 1
+    skips = dict(data.get("skip_reasons_today") or {}) if data.get("skips_date") == day else {}
+    if skipped_reason:
+        skips[skipped_reason] = int(skips.get(skipped_reason) or 0) + 1
     _merge(
         base_dir,
         last_tick_at=now,
         ticks_date=day,
         ticks_today=ticks,
+        skips_date=day,
+        skip_reasons_today=skips,
         last_skip_reason=skipped_reason,
         last_acted=bool(acted),
         model=model or data.get("model", ""),

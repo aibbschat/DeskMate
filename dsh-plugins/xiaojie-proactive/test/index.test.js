@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { pruneStale, selectFresh } from "../index.js";
+import { mergeFresh, pruneStale, selectFresh, writeQueue } from "../index.js";
 
 const NOW = 1_700_000_000_000; // ms
 
@@ -146,4 +146,42 @@ test("只给 created_at 的条目按默认 TTL 算过期（防止历史条目被
 test("created_at 新鲜、缺 expire_at 的照常投", () => {
   const r = selectFresh([item({ created_at: NOW / 1000 - 30 })], NOW, { ttlS: 900 });
   assert.ok(r.deliver);
+});
+
+// -- P5 无人值守：没有 session 时攒着，回来合并成一条 -------------------------
+
+test("mergeFresh：多条攒着的建议揉成一条（不列清单）", () => {
+  const a = item({ summary: "旧事A", context: "要点A", text: "[PROACTIVE] 说一句", kind: "relationship_recall" });
+  const b = item({ summary: "旧事B", context: "要点B", text: "[PROACTIVE] 说一句", kind: "old_story_recall" });
+  const merged = mergeFresh([a, b]);
+  assert.equal(merged.merged_count, 2);
+  assert.match(merged.context, /攒下了 2 件/);
+  assert.match(merged.context, /只挑最近\/最值得的一件先说/);
+  assert.match(merged.context, /别列清单/);
+  assert.match(merged.context, /要点A/);
+  assert.match(merged.context, /要点B/);
+  assert.equal(merged.kind, "old_story_recall"); // 取最新一条的元信息
+});
+
+test("mergeFresh：单条原样返回，空数组返回 null", () => {
+  const a = item({ summary: "单条" });
+  assert.equal(mergeFresh([a]), a);
+  assert.equal(mergeFresh([]), null);
+});
+
+test("selectFresh 返回全部 fresh；writeQueue 只留攒着的条目", () => {
+  const dir = mkdtempSync(join(tmpdir(), "xj-proactive-"));
+  const q = join(dir, "q.jsonl");
+  const r = selectFresh(
+    [item({ summary: "A", expire_at: NOW / 1000 + 60 }), item({ summary: "B", expire_at: NOW / 1000 + 60 })],
+    NOW,
+    { max: 2 },
+  );
+  assert.equal(r.fresh.length, 2);
+  assert.equal(r.backlog, 0);
+  writeQueue(q, r.fresh);
+  const text = readFileSync(q, "utf8");
+  assert.ok(text.includes("A") && text.includes("B"));
+  writeQueue(q, []);
+  assert.equal(readFileSync(q, "utf8"), "");
 });

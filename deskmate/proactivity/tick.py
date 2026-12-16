@@ -146,6 +146,8 @@ class TickResult:
                     "suggestion_content": self.judgment.suggestion_content,
                     "reasoning": self.judgment.reasoning,
                 })
+                if getattr(self.judgment, "evidence", ""):
+                    result["evidence"] = self.judgment.evidence
             if self.activity:
                 result["user_activity"] = self.activity.level.value
 
@@ -594,6 +596,14 @@ class ProactiveEngine:
             user_activity=activity_desc,
             project_context=self._project_context,
         )
+        # P5 人的触发源：日子 / 关系（久未提到的人）/ 旧事（悬着的 intents、旧日记）
+        human_ctx = ""
+        try:
+            from .human_triggers import build_human_triggers, format_human_triggers
+
+            human_ctx = format_human_triggers(build_human_triggers(self.base_dir))
+        except Exception:  # noqa: BLE001 — 追不到人这一侧就退回旧上下文
+            human_ctx = ""
         extra_ctx = ""
         if writing_status:
             extra_ctx += f"\n## 写作状态\n{writing_status}"
@@ -607,6 +617,8 @@ class ProactiveEngine:
             extra_ctx += f"\n## 情感画像（他亲口说过的情绪，关怀请贴合）\n{emotion_profile_ctx}"
         if own_emotion_ctx:
             extra_ctx += f"\n## 你自己的心情（不是萧盛的，是你自己的）\n{own_emotion_ctx}"
+        if human_ctx:
+            extra_ctx += "\n" + human_ctx
         if extra_ctx:
             ctx = ProactiveContext(
                 perception=ctx.perception,
@@ -832,6 +844,28 @@ class ProactiveEngine:
                 companion_msg = get_companion_tracker().update(activity, _win) or ""
         except Exception:
             pass
+
+        # P5/B1 机械闸：任务类建议每日额度（默认 1 条），不许占满主动说话的机会。
+        if decision.action == ActionType.SUGGEST:
+            try:
+                from deskmate.proactivity.human_triggers import task_daily_cap_reason
+
+                _b1_block = task_daily_cap_reason(self.base_dir, judgment.suggestion_type)
+            except Exception:  # noqa: BLE001 — 配额查不到不拦（fail-open）
+                _b1_block = ""
+            if _b1_block:
+                return TickResult(
+                    action=ActionType.NO_ACTION,
+                    judgment=judgment,
+                    activity=activity,
+                    decision=decision,
+                    skipped_reason=_b1_block,
+                    elapsed_ms=int((time.time() - start) * 1000),
+                    heartbeat_interval_ms=self._heartbeat_interval_ms,
+                    what_user_doing=what_doing,
+                    companion_message=companion_msg,
+                    diary=diary_payload,
+                )
 
         if decision.action == ActionType.NO_ACTION:
             return TickResult(

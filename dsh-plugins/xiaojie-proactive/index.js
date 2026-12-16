@@ -82,51 +82,38 @@ function apply(ctx, config = {}) {
 
   const tick = () => {
     const read = readNewLines(queuePath, offset);
-    if (read.lines.length === 0) {
-      offset = read.offset;
-      return;
-    }
-
+    if (read.lines.length === 0) return;
     const agent = pickAgent();
-    log(`agents(roots)=[${ctx.agents.roots().map(describe).join(", ")}] all=[${ctx.agents.list().map(describe).join(", ")}]`);
     if (!agent) {
-      // 没有打开的 session：不投递，但把过期项从文件里摘掉——否则文件会无限长，
-      // 而且等他回来时全是被 TTL 判死的旧建议。TTL 内的保留，回来还说得出。
-      const pruned = pruneStale(queuePath, Date.now());
-      if (pruned.dropped) {
-        log(`无 session：摘掉 ${pruned.dropped} 条过期项，保留 ${pruned.kept} 条`);
-        offset = pruned.bytes;
-      }
-      log(`队列有 ${read.lines.length} 条，但当前没有打开的 session，暂不投递`);
+      // 无 session：把已消费前缀与过期项摘掉，只把 TTL 内的写回文件攒着；
+      // offset 归零，回来那次从文件头读，合并成一条投递。
+      const picked = selectFresh(parseItems(read.lines, log), Date.now(), {
+        max: Math.max(1, read.lines.length),
+        ttlS: config.ttlS,
+      });
+      const kept = picked.fresh || [];
+      writeQueue(queuePath, kept);
+      offset = 0;
+      if (picked.stale || picked.invalid) log(`无 session：丢弃过期/无效 ${picked.stale + picked.invalid} 条`);
+      log(`无 session：攒着 ${kept.length} 条（TTL 内），回来合并成一条`);
       return;
     }
     offset = read.offset;
-
-    const items = [];
-    for (const line of read.lines) {
-      try {
-        items.push(JSON.parse(line));
-      } catch {
-        log(`跳过坏行: ${line.slice(0, 80)}`);
-      }
-    }
-
+    const items = parseItems(read.lines, log);
     const picked = selectFresh(items, Date.now(), {
-      max: config.maxPerTick ?? 1,
+      max: Math.max(1, items.length),
       ttlS: config.ttlS,
     });
     if (picked.invalid) log(`丢弃 ${picked.invalid} 条无效项（无 text）`);
     if (picked.stale) log(`丢弃 ${picked.stale} 条过期项（超过 TTL，不再说）`);
-    if (picked.backlog) log(`丢弃 ${picked.backlog} 条积压项（一次只投一条）`);
-    if (!picked.deliver) return;
-
-    const item = picked.deliver;
+    const fresh = picked.fresh || [];
+    if (fresh.length === 0) return;
+    const item = mergeFresh(fresh);
     const text = String(item.text).trim();
     const summary = String(item.summary ?? text).slice(0, 120);
     try {
       // 两段式：要点走 inject（模型可见、不唤醒、不进正文），
       // 只有一行极简触发走 followup（唤醒并产生一轮）。
-      // 目的：聊天框里主角是小桔说的话，而不是一条"任务请求"。
       if (item.context) {
         agent.inject(
           createUserMessage({
@@ -144,7 +131,8 @@ function apply(ctx, config = {}) {
       const age = Number.isFinite(Number(item.created_at))
         ? `${Math.round(Date.now() / 1000 - Number(item.created_at))}s 前判定`
         : "无时间戳";
-      log(`已投递一轮 -> ${describe(agent)}（${item.kind ?? "?"}，${age}）: ${summary}`);
+      const merged = item.merged_count ? `，合并 ${item.merged_count} 条` : "";
+      log(`已投递一轮 -> ${describe(agent)}（${item.kind ?? "?"}${merged}，${age}）: ${summary}`);
     } catch (e) {
       log(`投递失败: ${e}`);
     }
@@ -159,6 +147,46 @@ function apply(ctx, config = {}) {
   // （组件挂载顺序不是我们能控制的）。历史条目由 TTL 兜——过期的在 selectFresh 里丢，
   // 所以从 0 开始读也不会把几天前的话倒出来。
   log(`watching ${queuePath}`);
+}
+
+/** 解析队列行；坏行跳过并记一行日志。 */
+function parseItems(lines, log) {
+  const out = [];
+  for (const line of lines) {
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+      log(`跳过坏行: ${line.slice(0, 80)}`);
+    }
+  }
+  return out;
+}
+
+/** 原子重写队列文件（只保留要攒着的条目）。 */
+function writeQueue(path, items) {
+  const body = items.length ? `${items.map((it) => JSON.stringify(it)).join("\n")}\n` : "";
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, body, "utf8");
+  renameSync(tmp, path);
+}
+
+/** 回来时把攒着的多条揉成一条（不逐条倒、不列清单）。 */
+function mergeFresh(items) {
+  if (!items || items.length === 0) return null;
+  if (items.length === 1) return items[0];
+  const latest = items[items.length - 1];
+  const blocks = items.map((it, i) => {
+    const ctx = String(it.context || "").trim();
+    return `${i + 1}. ${String(it.summary || it.text || "").slice(0, 120)}${ctx ? `\n${ctx}` : ""}`;
+  });
+  return {
+    ...latest,
+    context:
+      `你之前没开界面时攒下了 ${items.length} 件想主动说的事。请把它们揉成一条自然的话，` +
+      `只挑最近/最值得的一件先说，其余能带一句就带一句，别列清单、别全倒出来：\n\n` +
+      blocks.join("\n\n"),
+    merged_count: items.length,
+  };
 }
 
 /**
@@ -206,7 +234,7 @@ function selectFresh(items, nowMs, opts = {}) {
     fresh.push(item);
   }
   if (fresh.length <= max) {
-    return { deliver: fresh[0] ?? null, stale, backlog: 0, invalid };
+    return { deliver: fresh[0] ?? null, stale, backlog: 0, invalid, fresh };
   }
   // 多的那几条不是「晚点再说」，是上游开得太密。留最新一条，其余记积压。
   return {
@@ -214,6 +242,7 @@ function selectFresh(items, nowMs, opts = {}) {
     stale,
     backlog: fresh.length - max,
     invalid,
+    fresh,
   };
 }
 
@@ -262,4 +291,4 @@ function pruneStale(path, nowMs) {
   return { kept: kept.length, dropped, bytes: Buffer.byteLength(body, "utf8") };
 }
 
-export { apply, inject, name, selectFresh, readNewLines, pruneStale };
+export { apply, inject, mergeFresh, name, selectFresh, readNewLines, pruneStale, writeQueue };

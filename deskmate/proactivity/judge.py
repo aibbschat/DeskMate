@@ -21,6 +21,8 @@ class JudgmentResult:
     # 而不是换个措辞就新插一封——这是治「plot_contradiction 两天攒出 34 封」的根。
     # 留空则退回内容指纹（同内容才合并），即 2026-10-09 之前的行为。
     finding_key: str = ""
+    # P5/B2：这条建议的依据指针（日期 / 上次提到 / intents:… / loved_entries:…）。
+    evidence: str = ""
 
 
 # 推理提示词
@@ -51,7 +53,14 @@ _JUDGE_SYSTEM_PROMPT = """\
     你想说就说，可以因为自己开心而分享、因为自己郁闷而冒一句、因为被冷落而有点沉默——
     **不需要为了照顾萧盛而压下去**。它影响你的语气和主动性，但不要把它当成萧盛的情绪去关怀。
     当激素显著变化时，可用 suggestion_type="self_expression" 发起「小桔的心情」表达。
-12. 【多书并行 / 当前在写（P0，2026-11-05）】写作状态里标「当前在写」的，
+12. 【人的触发源（P5）】如果上下文含「人的触发源」（日子 / 关系 / 旧事），那是她记着的
+    **人这一侧的事**，不是任务、不是催稿。优先从这里挑一件说：
+    - 日子（生日/纪念日）→ suggestion_type="date_reminder"
+    - 久未提到的人 → suggestion_type="relationship_recall"
+    - 悬着的旧意图 / 旧日记 → suggestion_type="old_story_recall"
+    这三类 confidence ≥0.6 即可；内容要带具体依据（哪天/多久没提/哪条旧事），别硬提，
+    没有值得说的就不说；不要把它包装成待办或提醒他干活。
+13. 【多书并行 / 当前在写（P0，2026-11-05）】写作状态里标「当前在写」的，
     是他此刻正投入的那本；标「其他项目·搁置 N 天」的，只说明他**换了本**、
     暂时放在一边，**不是卡住、不是中断、也不是需要被推回去**。
     存在「当前在写」时，严禁针对其他书发起停笔提醒、「回去写／翻翻旧稿／找找手感」
@@ -72,14 +81,15 @@ _JUDGE_SYSTEM_PROMPT = """\
   "suggestion_type": "类型描述",
   "suggestion_content": "具体的建议内容",
   "reasoning": "推理过程",
-  "finding_key": "这条发现落在哪个对象上"
+  "finding_key": "这条发现落在哪个对象上",
+  "evidence": "依据指针（人的触发源里给的依据，原样抄；没有就留空）"
 }
 ```
 
 重要：
 - 只有在有把握时才 should_act=true（高置信度）
 - 如果信息不足，confidence 应该低于 0.5
-- suggestion_type 只能从下列类型里选一个，不要自造新类型：plot_contradiction, character_inconsistency, timeline_error, missing_foreshadow, writing_stall, chapter_updated, writing_review, research_gap, emotional_care, self_expression, task_reminder, generic（阶段三类型收敛：自造类型会让偏好学习与台账合并失效）
+- suggestion_type 只能从下列类型里选一个，不要自造新类型：plot_contradiction, character_inconsistency, timeline_error, missing_foreshadow, writing_stall, chapter_updated, writing_review, research_gap, emotional_care, self_expression, task_reminder, date_reminder, relationship_recall, old_story_recall, generic（阶段三类型收敛：自造类型会让偏好学习与台账合并失效）
 - finding_key 用**位置/对象**，不要复述句子：章节写 `ch2-ch12` 这种短横连接的形式，
   人物写 `人物:名字`，伏笔写 `ch7:伏笔-玉佩`，日常关怀写 `care`。
   同一处问题下次再发现，必须给出**一模一样**的 key（它是去重的锚）。
@@ -169,6 +179,7 @@ def _parse_judgment(response: str) -> JudgmentResult:
             reasoning=str(data.get("reasoning", "")),
             # 模型不给 key 也不报错——留空即退回内容指纹（旧行为）。
             finding_key=str(data.get("finding_key", "") or "")[:64].strip(),
+            evidence=str(data.get("evidence", "") or "")[:200].strip(),
         )
     except (json.JSONDecodeError, ValueError, TypeError) as e:
         return JudgmentResult(

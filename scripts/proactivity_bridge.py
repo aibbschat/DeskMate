@@ -95,6 +95,7 @@ def main() -> int:
     # to_dict() 不含台账锚点，单独取出来给送达凭证用。
     if result.judgment is not None:
         payload["finding_key"] = getattr(result.judgment, "finding_key", "") or ""
+    payload["evidence"] = getattr(result.judgment, "evidence", "") or ""
 
     item = build_item(payload)
     if item is None:
@@ -114,7 +115,7 @@ def main() -> int:
         base,
         content=item["summary"],
         suggestion_type=item["kind"],
-        reasoning="",
+        reasoning=f"依据：{payload.get('evidence', '')}" if payload.get("evidence") else "",
         confidence=float(item["confidence"] or 0.0),
         target=payload.get("finding_key", ""),
         delivery_channel="dsh_followup",

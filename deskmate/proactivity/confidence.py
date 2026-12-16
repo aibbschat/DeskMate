@@ -34,6 +34,9 @@ THRESHOLD_SUGGEST_CARE = 0.6
 # P2 情绪底色（2026-10-11）：self_expression 专属门槛。独立于 emotional_care，
 # 不受其 7 天冷却限制（C-2）。小桔自己的情绪表达，门槛与关怀相当。
 THRESHOLD_SUGGEST_SELF_EXPRESSION = 0.55
+# P5 人的触发源（日子/关系/旧事）：不需要高把握，门槛 0.6；同样不走 PREPARE
+THRESHOLD_SUGGEST_HUMAN_TRIGGER = 0.6
+HUMAN_TRIGGER_TYPES = frozenset({"date_reminder", "relationship_recall", "old_story_recall"})
 
 
 def evaluate_action(
@@ -73,6 +76,20 @@ def evaluate_action(
             action=ActionType.NO_ACTION,
             confidence=confidence,
             reason=reason or "judge 判定不介入（should_act=false），不主动打扰",
+        )
+
+    # P5 人的触发源（日子/关系/旧事）：低门槛 0.6，不做 PREPARE。
+    if suggestion_type in HUMAN_TRIGGER_TYPES:
+        if confidence >= THRESHOLD_SUGGEST_HUMAN_TRIGGER:
+            return ActionDecision(
+                action=ActionType.SUGGEST,
+                confidence=confidence,
+                reason=reason or f"人的触发源 ({confidence:.0%})，主动说起",
+            )
+        return ActionDecision(
+            action=ActionType.NO_ACTION,
+            confidence=confidence,
+            reason=reason or f"人的触发源置信度不足 ({confidence:.0%})，不主动打扰",
         )
 
     # P2-5 情感关怀：专属低门槛，且不做 PREPARE 过渡。

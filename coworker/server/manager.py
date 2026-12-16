@@ -6693,11 +6693,15 @@ class SessionManager:
                 desk_dir = _Path(
                     os.environ.get("DESKMATE_DIR", os.path.expanduser("~/.deskmate"))
                 )
+                _ev = str(getattr(j, "evidence", "") or "").strip()
+                _reason = str(getattr(j, "reasoning", "") or "")
+                if _ev:
+                    _reason = f"{_reason}\n依据：{_ev}".strip()
                 rid = record_suggestion_delivery(
                     base_dir=desk_dir,
                     content=getattr(j, "suggestion_content", ""),
                     suggestion_type=getattr(j, "suggestion_type", ""),
-                    reasoning=getattr(j, "reasoning", ""),
+                    reasoning=_reason,
                     confidence=getattr(result.decision, "confidence", 0.0)
                     if result.decision
                     else 0.0,
@@ -6716,6 +6720,7 @@ class SessionManager:
                 if result.decision
                 else 0.0,
                 "reasoning": getattr(j, "reasoning", ""),
+                "evidence": getattr(j, "evidence", ""),
             }
             msg = {"type": "deskmate_suggestion", "data": payload}
             for sid in list(self._session_clients.keys()):
