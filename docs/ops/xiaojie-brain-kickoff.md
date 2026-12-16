@@ -198,9 +198,18 @@ PROFILE=xiaojie-headless scripts/run_xiaojie_dsh.sh "回答两个字：收到"  
 - **章节来源**：`--book` 继续走 manuscripts JSON（写作流水线真相源）；覆盖率标注复用
   `perception.file_reader.coverage_note`。`read_chapter` 是任意文件的通用通道，不混用。
 - **引文横幅**：核验结论放在正文最前面（`render_markdown` 第一段），文末保留明细。
-- **直接 `dsh --profile xiaojie`**：无法环境隔离全局 AGENTS.md；overlay 用
-  `system-prompt.personaSuffix` 声明「其他助手人格不属于本部署」，实测回答「小桔」。
-  完整隔离只在 `run_xiaojie_dsh.sh` 下保证。
+- **直接 `dsh --profile xiaojie`（不经过 `scripts/xiaojie_dsh.sh`）是降级模式**：
+  - 默认 `DSH_HOME=~/.dsh`，全局 `~/.dsh/AGENTS.md`（含「二蛋」人格）与全局编码技能
+    会被注入；overlay 的 `personaPrefix`（来自 `persona.py`）+ `personaSuffix` 只保证
+    被问身份时仍答「小桔」——2026-12-16 实测：会话日志确认 `~/.dsh/AGENTS.md` 在场，
+    回答仍是「我是小桔，18 岁，常驻在你电脑里的写作搭档…」，没有自称二蛋。
+  - 不加载 `scripts/xiaojie_dsh.sh` 的模型 overlay 与三个插件（除非手工把 `--patch`
+    全部传上）；影子 `DSH_HOME`、空 `DSH_AGENTS_HOME`、骨架渲染、API key 环境变量也没有。
+  - 完整隔离只在 `scripts/xiaojie_dsh.sh`（`run_xiaojie_dsh.sh` 只是它的转发名）下保证；
+    启动自检 `check_global_agents` 检测到 `~/.dsh/AGENTS.md` 含「二蛋」时会告警
+    （`--status` 与正常启动都会打印）。
+  - 行为判据（P2）：`scripts/xiaojie_dsh.sh` 与直接启动两种方式问「你是谁」，
+    都不得自称「二蛋」。
 - **`novel_memory/core.py` 的 `reasoning_effort="low"`**：基线既有行为（只对推理模型带，
   且 400 时自动剥掉重试），**本轮不动**。它和审校那次不同：有失败兜底、且是记忆抽取的
   独立预算问题，要改另开任务并做抽取质量对照。

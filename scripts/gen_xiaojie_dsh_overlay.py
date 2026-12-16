@@ -10,15 +10,18 @@
 产物用法::
 
     python scripts/gen_xiaojie_dsh_overlay.py            # 写到 profile 目录
+    python scripts/gen_xiaojie_dsh_overlay.py --check    # 校验产物与 persona.py / 当前源一致
     dsh --profile xiaojie --patch ~/.dsh/profiles/xiaojie/generated.model.patch.yml
 
 人设同理：profile 里的人设由 ``deskmate/persona.py`` 生成，不手写。
+``--check`` 是 P2/E1 的机械闸：产物与 persona.py 不一致（或文件缺失）退出码非 0。
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -127,27 +130,96 @@ def build_overlay(
     ]
 
 
+_SESSION_RE = re.compile(r"x-opencode-session:\s*(ses_[0-9a-f]+)")
+
+
+def reuse_session_header(overlay: list[dict], existing_text: str) -> list[dict]:
+    """重生成时沿用磁盘产物里的 x-opencode-session。
+
+    为什么：descriptor 在**模块加载时**随机生成 session id（provider 合规要求），
+    每次生成都会变。若照抄新的，重跑生成脚本 diff 永远不空、--check 永远红。
+    session 本身没有语义（只是路由/缓存亲和用的稳定串），沿用旧值即可。
+    """
+    m = _SESSION_RE.search(existing_text or "")
+    if not m:
+        return overlay
+    old = m.group(1)
+    out: list[dict] = []
+    for entry in overlay:
+        if not isinstance(entry, dict):
+            out.append(entry)
+            continue
+        cfg = entry.get("config")
+        providers = cfg.get("providers") if isinstance(cfg, dict) else None
+        if isinstance(providers, dict):
+            for prov in providers.values():
+                if isinstance(prov, dict) and isinstance(prov.get("headers"), dict):
+                    if "x-opencode-session" in prov["headers"]:
+                        prov["headers"]["x-opencode-session"] = old
+        out.append(entry)
+    return out
+
+
+def render_overlay_text(overlay: list[dict]) -> str:
+    """产物文本的唯一渲染入口（写文件与 --check 必须同一份字符串）。"""
+    import yaml
+
+    return (
+        "# 由 scripts/gen_xiaojie_dsh_overlay.py 生成，勿手改。\n"
+        "# 模型/端点的单一源：prefs.json + SecretStore；密钥只在运行时经环境变量注入。\n"
+        + yaml.safe_dump(overlay, allow_unicode=True, sort_keys=False)
+    )
+
+
+def check_overlay(out: Path, expected: str) -> tuple[bool, str]:
+    """比对磁盘产物与期望文本。返回 (是否一致, 可读说明)。"""
+    if not out.is_file():
+        return False, f"产物不存在：{out}（跑 scripts/gen_xiaojie_dsh_overlay.py 生成）"
+    actual = out.read_text(encoding="utf-8")
+    if actual == expected:
+        return True, f"✓ 产物与 persona.py / 当前源一致（{out}）"
+    import difflib
+
+    diff = list(
+        difflib.unified_diff(
+            actual.splitlines(),
+            expected.splitlines(),
+            fromfile=f"磁盘：{out}",
+            tofile="按当前 persona.py + 源应生成",
+            lineterm="",
+        )
+    )
+    return False, "产物不一致（persona.py 或模型配置变过，旧 overlay 需重新生成）：\n" + "\n".join(diff[:40])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--print", action="store_true", help="只打印，不写文件")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="只校验产物是否与 persona.py/当前源一致；不一致退出码 1，不写文件",
+    )
     args = parser.parse_args()
 
     provider, model = resolve_model()
     base_url, headers = resolve_provider(provider)
     overlay = build_overlay(provider, model, base_url, headers, resolve_persona())
-
-    import yaml
-
-    text = (
-        "# 由 scripts/gen_xiaojie_dsh_overlay.py 生成，勿手改。\n"
-        "# 模型/端点的单一源：prefs.json + SecretStore；密钥只在运行时经环境变量注入。\n"
-        + yaml.safe_dump(overlay, allow_unicode=True, sort_keys=False)
-    )
+    out = args.output.expanduser()
+    if out.is_file():
+        try:
+            overlay = reuse_session_header(overlay, out.read_text(encoding="utf-8"))
+        except OSError:
+            pass
+    text = render_overlay_text(overlay)
     if args.print:
         print(text)
         return 0
-    out = args.output.expanduser()
+    if args.check:
+        ok, msg = check_overlay(out, text)
+        print(msg, file=sys.stderr if not ok else sys.stdout)
+        return 0 if ok else 1
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
     print(f"已写入 {out}（provider={provider} model={model} base={base_url}）")

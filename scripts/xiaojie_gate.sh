@@ -5,7 +5,7 @@
 #   scripts/xiaojie_gate.sh --with-services  # 器官没起就算失败
 #   scripts/xiaojie_gate.sh --quick       # 跳过 pytest（只跑插件与数据）
 #
-# 九道门：
+# 十道门：
 #   1 插件单测（每题文件一个 node --test）
 #   2 插件行数预算（E4：单插件手写 ≤300 行）
 #   3 Python 主动性测试（pytest -k "proactive or proactivity"）
@@ -15,6 +15,7 @@
 #   7 记忆服务只读（模型手里不该有写工具）
 #   8 人物骨架（源一致 / 无泄漏 / 不超长 / 未被截断）
 #   9 人物模型（五类各≥5条带证据；现实/虚构分区）
+#  10 人格 overlay（产物与 persona.py/当前源一致）
 #
 # 任何一道红，退出码非 0。离线可跑，不调 LLM，不写任何状态。
 set -uo pipefail
@@ -219,6 +220,16 @@ if printf '%s' "$out" | grep -q "结果：通过"; then
 else
   bad "人物模型检查未通过（scripts/person_model_probe.py --check）"
   printf '%s\n' "$out" | grep '✗' | sed 's/^/      /'
+fi
+
+# ---------- 10 人格 overlay ----------
+hdr "[10] 人格 overlay（P2 / E1：产物与 persona.py 一致）"
+out="$("$PY" scripts/gen_xiaojie_dsh_overlay.py --check 2>&1)"
+if printf '%s' "$out" | grep -q "^✓ 产物与 persona.py"; then
+  ok "$(printf '%s' "$out" | sed 's/^✓ //' | head -1)"
+else
+  bad "overlay 与 persona.py 或当前源不一致"
+  printf '%s\n' "$out" | head -20 | sed 's/^/      /'
 fi
 
 # ---------- 汇总 ----------

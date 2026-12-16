@@ -59,6 +59,15 @@ die() { printf '[xiaojie] 错误：%s\n' "$*" >&2; exit 1; }
 
 port_up() { nc -z 127.0.0.1 "$1" 2>/dev/null; }
 
+# 启动自检（P2）：全局 ~/.dsh/AGENTS.md 是「二蛋」人格，直接 dsh 启动会被注入。
+# 本入口用影子 DSH_HOME 隔离它——但发现它就要告警，提醒别绕过入口裸启。
+check_global_agents() {
+  local g="$HOME/.dsh/AGENTS.md"
+  if [ -f "$g" ] && grep -q "二蛋" "$g" 2>/dev/null; then
+    say "自检：检测到全局 ~/.dsh/AGENTS.md（含「二蛋」人格）。本入口用影子 DSH_HOME 隔离它；直接 dsh 启动会注入，请走本入口。"
+  fi
+}
+
 print_status() {
   printf 'profile      %s\n' "$PROFILE"
   printf 'dsh          %s (%s)\n' "$("$DSH" --version 2>/dev/null || echo '取不到')" "$DSH"
@@ -167,6 +176,7 @@ PY
 
 if [ "$DO_STATUS" = 1 ]; then
   print_status
+  check_global_agents
   exit 0
 fi
 
@@ -186,6 +196,7 @@ if [ "$DO_SERVICES_ONLY" = 1 ]; then
   exit 0
 fi
 
+check_global_agents
 gen_overlay
 # 人物骨架：Python 侧脱敏 + 指纹校验后渲染成插件读的成品。失败不阻塞（少一段上下文而已）。
 "$PY" scripts/person_skeleton_check.py --render >/dev/null 2>&1 || say "警告：人物骨架渲染失败，本轮没有个人上下文"
