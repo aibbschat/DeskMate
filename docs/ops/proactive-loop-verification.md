@@ -219,6 +219,43 @@ if result is not None:
 | 工具调用 | 0 次（两段式硬指标） |
 | 静默质量 | 抽 3 条 `no_action`，理由要说得通 |
 
+**但「写书时她开口」这个预期本身就是错的**（2026-12-16 实测）：
+
+- `deskmate/perception/focus.py` 的 `_DEEP_KEYWORDS` 里有 `word` / `写作` / `章节` / `小说`，
+  而且**没有环境开关**。所以你在 Word 里写稿时，`focus.level == "deep"`。
+- deep 的处理不是「不说」，是「暂存」：tick.py 的 SUGGEST 分支会调 `defer_judgment`，
+  返回 `NO_ACTION` + `deferred_id`。她的判断照跑、发现照记，只是不当场打断。
+- 这种暂存的递出出口是 `ledger.build_handoff_opening`，由 OpenWorker 前端挂载时
+  `GET /v1/deskmate/proactive/handoff` 取件。**DSH 侧目前没有对应出口**——
+  写的时候发现的东西，在 DSH 里永远递不出来。
+
+所以写作窗口能测的是「她会不会克制、克制的理由对不对」（台账里出现 deferred/pending），
+不是「她说了什么」。要看原话，得在非 deep 窗口（读稿、审阅、浏览器）等她说，
+或者先补 DSH 的暂存出口。
+
+---
+
+### 4.7 写之前的体检：`scripts/proactivity_probe.py`
+
+只读探针，不跑 tick、不调 LLM、不写状态。五项：
+
+| 项 | 它回答什么 | 不通过意味着 |
+|---|---|---|
+| 屏幕 | 前台 AX 文本多少字符 | 0 字符 = 没有眼睛，写多久都测不到 |
+| 书稿 | workspace 解析 + `.deskmate/CHARACTERS.md` | 空 = 只能发现「读不通」，不能发现「和设定冲突」 |
+| 专注度 | level / score / reason | deep = 她会克制，不当场说 |
+| 心跳 | tick 次数 / judge 次数 / 上次跳过原因 | 0 次 = 后台 tick 没跑（sidecar 没起） |
+| 台账 | status 分布 + 最近 3 条 | 有 pending = 她攒了没说 |
+
+实测（2026-12-16，前台是 OpenCode）立刻暴露两个问题：
+
+1. **工作区指错**：默认解析到 `~/Documents/已出版`（多书根目录）。而圣经在
+   `已出版/16.夜不收/.deskmate/CHARACTERS.md`（10.8 KB，另有 TIMELINE 3.2 KB / NOTES 4.7 KB）。
+   `get_bible_from_workspace` 只读 `<workspace>/.deskmate`，**指到多书根目录时永远读不到任何一本的圣经**。
+   修法：`DESKMATE_WRITING_WORKSPACE=~/Documents/已出版/16.夜不收`。
+2. **`tick 今日 0 次`**：lab 的 `DESKMATE_DIR` 下没有后台 tick——它活在 OpenWorker sidecar 里，
+   要用生产的 `~/.deskmate` 才看得到那一份心跳。
+
 ---
 
 ## 5. 复现
