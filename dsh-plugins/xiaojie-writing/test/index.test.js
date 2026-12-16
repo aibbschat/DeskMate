@@ -6,7 +6,14 @@ import { mkdtempSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildContext, buildNudgeItem, evaluateItem, localDay, renderBlock } from "../index.js";
+import {
+  buildContext,
+  buildNudgeItem,
+  evaluateItem,
+  localDay,
+  renderBackground,
+  renderBlock,
+} from "../index.js";
 
 const NOW = Date.parse("2026-12-16T10:00:00+08:00"); // 周三
 const TODAY = "2026-12-16";
@@ -117,9 +124,41 @@ test("buildContext：读文件、只列该提的", () => {
 
   const ctx = buildContext({ commitmentsPath: path }, NOW);
 
-  assert.match(ctx, /你手上有件没动的事/);
+  // 普通轮：只给背景 + 「他没问就别提」，不再每一轮都复述提醒话术
+  assert.match(ctx, /背景，不是提醒/);
+  assert.match(ctx, /没问起这篇稿子，就不要主动提/);
+  assert.doesNotMatch(ctx, /你手上有件没动的事/);
+  assert.doesNotMatch(ctx, /只提这一件/);
   assert.match(ctx, /夜不收/);
+  // 事实仍要在：他若问起进度/原因，不调工具也答得出
+  assert.match(ctx, /2026-12-20/);
+  assert.match(ctx, /正稿最后一次改动是 2026-12-07/);
+  assert.match(ctx, /孩子上学、感冒好了再动/);
+  assert.match(ctx, /2922/);
   assert.equal((ctx.match(/《夜不收》/g) || []).length, 1, "done 那条不该出现");
+});
+
+test("renderBackground 没有提醒语气，四层事实都在", () => {
+  const item = commitment();
+  const ev = evaluateItem(item, NOW, "2026-12-07");
+  const bg = renderBackground(item, ev);
+  assert.match(bg, /《夜不收》/);
+  assert.match(bg, /2026-12-20/);
+  assert.match(bg, /正稿最后一次改动是 2026-12-07/);
+  assert.match(bg, /孩子上学、感冒好了再动/);
+  assert.match(bg, /11 条/);
+  assert.doesNotMatch(bg, /只提这一件/);
+  assert.doesNotMatch(bg, /别一起问/);
+});
+
+test("独立主动轮仍然带四层提醒，并显式压过「别主动提」那句", () => {
+  const item = commitment();
+  const ev = evaluateItem(item, NOW, "2026-12-07");
+  const nudge = buildNudgeItem(item, ev, NOW);
+  assert.match(nudge.context, /这一轮就是主动开口的时机/);
+  assert.match(nudge.context, /不适用于这一轮/);
+  assert.match(nudge.context, /不要再反问/);
+  assert.match(nudge.context, /只提这一件/);
 });
 
 test("buildContext：文件不存在 → 空字符串，不抛", () => {

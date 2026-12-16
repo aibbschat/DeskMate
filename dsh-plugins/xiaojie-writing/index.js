@@ -137,6 +137,30 @@ function renderBlock(item, ev, opts = {}) {
   return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
 }
 
+// 普通轮注入的**背景**版：和 renderBlock 的差别是**没有提醒语气**。
+// 实测（2026-12-16）：每轮系统提示都带「你手上有件没动的事 / 只提这一件」，
+// 萧哥问「我老婆是哪里人」，她答完也顺带把《夜不收》催了一遍——同一轮两件事。
+// 所以普通轮只给事实 + 条件规则（他提了再答）；要主动开口，走 proactive 独立轮。
+function renderBackground(item, ev, opts = {}) {
+  const maxChars = opts.maxChars ?? 600;
+  const when =
+    ev.daysLeft === null ? "" : ev.daysLeft < 0 ? `，比约的晚了 ${-ev.daysLeft} 天` : `，还剩 ${ev.daysLeft} 天`;
+  const lines = [
+    `- 《${item.book || "书稿"}》：萧哥说过 ${item.promised_at} 要${item.what || "做这件事"}` +
+      `${item.due ? `，约的是 ${item.due}${when}` : ""}。`,
+  ];
+  if (ev.manifestDay) lines.push(`- 事实：正稿最后一次改动是 ${ev.manifestDay}，之后一次没动过。`);
+  if (item.reason_quote) lines.push(`- 他给的原因（${item.reason_source || "他原话"}）：「${item.reason_quote}」`);
+  if (item.blocker) {
+    const count = item.blocker_count ? `${item.blocker_count} 条` : "几条";
+    lines.push(`- 卡在哪：${count}要等他先拍板，最便宜的一步是——${item.blocker}。`);
+  }
+  if (item.reason) lines.push(`- 如果萧哥自己说「我没改」：别反问原因，把他说过的话说回去「${item.reason}」。`);
+
+  const text = lines.join("\n");
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
+}
+
 function readCommitments(path) {
   try {
     const raw = readFileSync(path, "utf8");
@@ -148,7 +172,8 @@ function readCommitments(path) {
 }
 
 /**
- * 组装期上下文。只列「该提的」——没到点、或他已经动过手的，一个字都不占 prompt。
+ * 组装期上下文（普通轮）。只列「到点且没动」的那条，但**只说事实**。
+ * 主动开口靠 proactive 独立轮，不靠每轮都念一遍。
  */
 function buildContext(config = {}, nowMs = Date.now()) {
   const path = config.commitmentsPath || DEFAULT_COMMITMENTS;
@@ -159,13 +184,15 @@ function buildContext(config = {}, nowMs = Date.now()) {
   for (const item of items) {
     const ev = evaluateItem(item, nowMs, mtimeDay(item.manifest));
     if (!ev.shouldNudge) continue;
-    blocks.push(renderBlock(item, ev, { maxChars: config.maxChars }));
+    blocks.push(renderBackground(item, ev, { maxChars: config.maxChars }));
   }
   if (blocks.length === 0) return "";
 
   const header =
-    "## 你手上有件没动的事（这是你记得的承诺，不是新任务）\n\n" +
-    "以下事实你在组装本轮提示时已经知道了，不需要调用任何工具去查：";
+    "## 你记得的稿子与承诺（背景，不是提醒）\n\n" +
+    "以下事实组装本轮提示时已经在你脑子里，不用调工具查。\n" +
+    "**萧哥这一轮没问起这篇稿子，就不要主动提**——主动开口是单独一轮的事；\n" +
+    "他问到了、或者他自己提起改稿，再照这里答：";
   return `${header}\n\n${blocks.join("\n\n")}`;
 }
 
@@ -178,10 +205,17 @@ function buildNudgeItem(item, ev, nowMs, opts = {}) {
   const context = renderBlock(item, ev, { maxChars: 700 });
   // 摘要要一句话读得完，别把 what 和 book 各说一遍。
   const summary = `《${book}》你说了这周要改，还一条没动`;
+  // 这一轮是**独立**的主动轮：系统背景里那句「他没问就别提」要显式让位，
+  // 否则两段话在同一个 prompt 里互相打架（背景说别主动、这里说主动提）。
   return {
     created_at: nowMs / 1000,
     expire_at: nowMs / 1000 + (opts.ttlS ?? NUDGE_TTL_S),
-    context: `你想起一件答应过他的事，你想主动提一句：\n${context}`,
+    context:
+      "你想起一件答应过他的事。这一轮就是主动开口的时机" +
+      "（系统背景里「他没问就别提」那句不适用于这一轮）。" +
+      "下面四层都要说到、缺一不可：承诺（说过什么、约的哪天、还剩几天）、" +
+      "事实（稿子从哪天起没动过）、原因（他的原话）、卡点（卡在哪、最便宜的一步）：\n" +
+      context,
     text: TRIGGER,
     summary: summary.slice(0, 120),
     kind: "commitment_nudge",
@@ -252,4 +286,14 @@ function apply(ctx, config = {}) {
 }
 
 // 不导出 Config（理由同 xiaojie-recall：插件目录不带 node_modules）。
-export { apply, buildContext, buildNudgeItem, evaluateItem, inject, localDay, name, renderBlock };
+export {
+  apply,
+  buildContext,
+  buildNudgeItem,
+  evaluateItem,
+  inject,
+  localDay,
+  name,
+  renderBackground,
+  renderBlock,
+};
