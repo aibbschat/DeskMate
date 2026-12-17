@@ -42,6 +42,9 @@ TASK_KINDS = frozenset({
     "task_reminder",
     "task_result",
     "task_anomaly",
+    # xiaojie-writing 直投队列的到期承诺提醒（「《夜不收》你说了这周要改」）：
+    # 它催的是未动工的稿子，B1 里算任务侧。
+    "commitment_nudge",
 })
 HUMAN_KINDS = frozenset({
     "date_reminder",
@@ -50,6 +53,10 @@ HUMAN_KINDS = frozenset({
     "emotional_care",
     "self_expression",
 })
+# 行为遥测，不是主动建议（不参与 B1/配额）。
+TELEMETRY_KINDS = frozenset({"task_result", "task_anomaly", "memory_write_error"})
+# xiaojie-proactive 投递 commitment_nudge 后追加的送达回执（一行一条 JSON）。
+NUDGE_RECEIPTS_FILE = "proactive_nudge_receipts.jsonl"
 SELF_NAMES = frozenset({"萧盛", "尹宣韩"})
 # 公共人物（敬重的前辈作家）不做「久未联系」提醒。
 PUBLIC_AUTHOR_NAMES = frozenset({"金庸", "梁羽生", "古龙"})
@@ -408,32 +415,129 @@ def _day_str(now: _dt.datetime) -> str:
     return now.date().isoformat()
 
 
+def _ledger_delivered_rows(base: Path, day: str) -> list[dict]:
+    """台账里今天真正送达的主动建议行（只认 delivered_at，不认 pending 判定行）。
+
+    用 PRAGMA 兼容只带最小列的单测库（没有 evidence/status/created_at 时给空串）。
+    """
+    con = _connect(base / "deskmate.db")
+    if con is None:
+        return []
+    try:
+        cols = {row[1] for row in con.execute("PRAGMA table_info(proactive_ledger)")}
+        if "delivered_at" not in cols:
+            return []
+        wanted = [
+            "id", "source", "kind", "content", "evidence",
+            "status", "created_at", "delivered_at",
+        ]
+        exprs = [c if c in cols else f"'' AS {c}" for c in wanted]
+        try:
+            rows = con.execute(
+                f"SELECT {', '.join(exprs)} FROM proactive_ledger "
+                "WHERE substr(delivered_at, 1, 10) = ? ORDER BY delivered_at",
+                (day,),
+            ).fetchall()
+        except sqlite3.Error:
+            return []
+        return [dict(zip(wanted, r)) for r in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def _nudge_receipt_rows(base: Path, day: str) -> list[dict]:
+    """读 xiaojie-proactive 投递 commitment_nudge 后的送达回执（JSONL，坏行跳过）。"""
+    path = base / NUDGE_RECEIPTS_FILE
+    if not path.is_file():
+        return []
+    out: list[dict] = []
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:  # noqa: BLE001 — 坏行不阻断日报
+            continue
+        if not isinstance(obj, dict):
+            continue
+        ts = str(obj.get("delivered_at") or obj.get("created_at") or obj.get("day") or "")
+        if ts[:10] != day:
+            continue
+        kind = str(obj.get("kind") or "").strip()
+        if not kind:
+            continue
+        out.append({
+            "id": str(obj.get("id") or f"nudge:{kind}:{ts}"),
+            "source": str(obj.get("source") or "xiaojie-proactive"),
+            "kind": kind,
+            "content": str(obj.get("content") or obj.get("summary") or ""),
+            "evidence": str(obj.get("evidence") or "writing/commitments.json"),
+            "status": "delivered",
+            "created_at": ts,
+            "delivered_at": str(obj.get("delivered_at") or ts),
+        })
+    return out
+
+
+def today_delivered_suggestions(
+    base_dir: str | Path | None,
+    now: _dt.datetime | float | int | None = None,
+) -> list[dict]:
+    """今天真正送达的主动建议（B1 与每日配额的唯一口径，只读）。
+
+    与 12-17 前的区别（事故复盘后修正）：
+      - 只数 delivered_at 当天的送达行；`cloud_audit` 的 pending 判定行不算。
+        以前同一条建议会同时落 pending 判定行 + delivered 送达凭证，B1 和配额
+        都被双算，Day 1 起配额 3 条实际最多只说出 2 条。
+      - 同 (kind, 正文) 去重（措辞一致只算一条）。
+      - xiaojie-writing 的 commitment_nudge 直投队列、不进台账；这里并入
+        xiaojie-proactive 写下的送达回执（NUDGE_RECEIPTS_FILE），单列可见。
+    """
+    base = Path(base_dir).expanduser() if base_dir else Path("~/.deskmate").expanduser()
+    day = _day_str(_local_now(now))
+    rows = _ledger_delivered_rows(base, day) + _nudge_receipt_rows(base, day)
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for r in rows:
+        kind = str(r.get("kind") or "").strip()
+        if not kind or kind in TELEMETRY_KINDS:
+            continue
+        content = str(r.get("content") or "")
+        norm = " ".join(content.split())
+        key = (kind, norm or f"empty:{len(out)}")
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "id": str(r.get("id") or ""),
+            "source": str(r.get("source") or ""),
+            "kind": kind,
+            "content": content,
+            "evidence": str(r.get("evidence") or ""),
+            "status": str(r.get("status") or "delivered"),
+            "created_at": str(r.get("created_at") or ""),
+            "delivered_at": str(r.get("delivered_at") or ""),
+        })
+    out.sort(key=lambda r: (r["delivered_at"], r["kind"]))
+    return out
+
+
 def today_suggestion_kind_counts(
     base_dir: str | Path | None,
     now: _dt.datetime | float | int | None = None,
 ) -> dict[str, int]:
-    """今天写入台账的主动建议按原始 kind 计数（只读）。"""
-    base = Path(base_dir).expanduser() if base_dir else Path("~/.deskmate").expanduser()
-    day = _day_str(_local_now(now))
+    """今天真正送达的主动建议按原始 kind 计数（只读，去重）。"""
     out: dict[str, int] = {}
-    con = _connect(base / "deskmate.db")
-    if con is None:
-        return out
-    try:
-        try:
-            rows = con.execute(
-                "SELECT kind, COUNT(*) FROM proactive_ledger "
-                "WHERE (substr(created_at, 1, 10) = ? OR substr(delivered_at, 1, 10) = ?) "
-                "AND kind NOT IN ('task_result', 'task_anomaly', 'memory_write_error') "
-                "GROUP BY kind",
-                (day, day),
-            ).fetchall()
-        except sqlite3.Error:
-            rows = []
-        for kind, n in rows:
-            out[str(kind)] = int(n)
-    finally:
-        con.close()
+    for row in today_delivered_suggestions(base_dir, now):
+        kind = row["kind"]
+        out[kind] = out.get(kind, 0) + 1
     return out
 
 
@@ -441,7 +545,7 @@ def today_suggestion_counts(
     base_dir: str | Path | None,
     now: _dt.datetime | float | int | None = None,
 ) -> dict[str, int]:
-    """今天写入台账的主动建议按 task/human/other 计数（只读）。"""
+    """今天真正送达的主动建议按 task/human/other 计数（只读）。"""
     counts = {"task": 0, "human": 0, "other": 0}
     for kind, n in today_suggestion_kind_counts(base_dir, now).items():
         counts[classify_kind(kind)] += int(n)

@@ -27,7 +27,19 @@
 //
 // 这是原型：offset 未持久化（重启会从文件末尾重新对齐，不补历史）。
 
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname } from "node:path";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 
 const name = "xiaojie-proactive";
@@ -36,6 +48,48 @@ const name = "xiaojie-proactive";
 const inject = ["agents"];
 
 const DEFAULT_QUEUE = `${process.env.HOME}/.cache/xiaojie-lab/proactive-queue.jsonl`;
+// xiaojie-writing 的 commitment_nudge 直投队列、不走台账；投递成功后在这里补一行
+// 送达回执，供 Python 侧 B1 统计与每日配额按「真正送达」计入（2026-12-17 补）。
+const DEFAULT_RECEIPT = `${process.env.DESKMATE_DIR || `${process.env.HOME}/.deskmate`}/proactive_nudge_receipts.jsonl`;
+
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/** 本地时间戳 YYYY-MM-DDTHH:MM:SS（与台账 delivered_at 同格式，不用 UTC）。 */
+function localTimestamp(ms = Date.now()) {
+  const d = new Date(ms);
+  return (
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
+    `T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  );
+}
+
+/** 一条 commitment_nudge 送达回执（纯函数，便于单测）。 */
+function buildNudgeReceipt(item, summary, nowMs = Date.now()) {
+  const ts = localTimestamp(nowMs);
+  const kind = String(item?.kind ?? "");
+  return {
+    id: `nudge:${kind}:${item?.created_at ?? nowMs}`,
+    delivered_at: ts,
+    created_at: ts,
+    source: "xiaojie-proactive",
+    kind,
+    content: String(summary ?? item?.summary ?? ""),
+    evidence: String(item?.evidence ?? "writing/commitments.json"),
+  };
+}
+
+/** 只给 commitment_nudge 写送达回执；目录不存在则建，写失败不影响投递。 */
+function recordNudgeReceipt(path, item, summary, nowMs = Date.now()) {
+  if (String(item?.kind ?? "") !== "commitment_nudge") return null;
+  const receipt = buildNudgeReceipt(item, summary, nowMs);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${JSON.stringify(receipt)}\n`, "utf8");
+  } catch {
+    return null;
+  }
+  return receipt;
+}
 
 function readNewLines(path, offset) {
   if (!existsSync(path)) return { lines: [], offset };
@@ -65,6 +119,7 @@ function readNewLines(path, offset) {
  */
 function apply(ctx, config = {}) {
   const queuePath = config.queuePath || DEFAULT_QUEUE;
+  const receiptPath = config.receiptPath || DEFAULT_RECEIPT;
   const intervalMs = config.intervalMs || 2000;
   let offset = 0;
 
@@ -128,6 +183,10 @@ function apply(ctx, config = {}) {
           source: { kind: "xiaojie-proactive", form: "notice", summary },
         }),
       );
+      // 真正投进会话后才写回执（队列里攒着没说是不能算「说了」的）。
+      if (String(item.kind ?? "") === "commitment_nudge") {
+        recordNudgeReceipt(receiptPath, item, summary, Date.now());
+      }
       const age = Number.isFinite(Number(item.created_at))
         ? `${Math.round(Date.now() / 1000 - Number(item.created_at))}s 前判定`
         : "无时间戳";
@@ -146,7 +205,7 @@ function apply(ctx, config = {}) {
   // 不做「对齐到文件末尾」：那会让先写队列、后挂插件的那条被静默跳过
   // （组件挂载顺序不是我们能控制的）。历史条目由 TTL 兜——过期的在 selectFresh 里丢，
   // 所以从 0 开始读也不会把几天前的话倒出来。
-  log(`watching ${queuePath}`);
+  log(`watching ${queuePath}; nudge receipts -> ${receiptPath}`);
 }
 
 /** 解析队列行；坏行跳过并记一行日志。 */
@@ -291,4 +350,15 @@ function pruneStale(path, nowMs) {
   return { kept: kept.length, dropped, bytes: Buffer.byteLength(body, "utf8") };
 }
 
-export { apply, inject, mergeFresh, name, selectFresh, readNewLines, pruneStale, writeQueue };
+export {
+  apply,
+  buildNudgeReceipt,
+  inject,
+  name,
+  mergeFresh,
+  readNewLines,
+  pruneStale,
+  recordNudgeReceipt,
+  selectFresh,
+  writeQueue,
+};

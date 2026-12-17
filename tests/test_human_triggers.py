@@ -19,6 +19,7 @@ from deskmate.proactivity.human_triggers import (
     format_human_triggers,
     proactive_daily_cap_reason,
     task_daily_cap_reason,
+    today_delivered_suggestions,
     today_suggestion_counts,
 )
 from deskmate.proactivity.judge import JudgmentResult, _parse_judgment
@@ -215,6 +216,77 @@ def test_heartbeat_records_skip_reason_histogram(tmp_path):
     hb = read_heartbeat(base)
     assert hb["skip_reasons_today"]["用户刚聊过，本轮让路"] == 2
     assert hb["skip_reasons_today"]["上下文未变化"] == 1
+
+
+def test_b1_counts_only_delivered_dedupes_and_includes_nudge_receipt(tmp_path):
+    base = _make_base(tmp_path)
+    con = sqlite3.connect(str(base / "deskmate.db"))
+    try:
+        # pending 判定行没送达：不计数、不占配额（12-17 之前会被多算一条）
+        con.execute(
+            "INSERT INTO proactive_ledger VALUES "
+            "('p1','cloud_audit','old_story_recall','没送达的判定','2026-12-16T10:00:00',NULL)"
+        )
+        # 同 kind 同正文两条 delivered 凭证：按内容去重只算一次
+        con.execute(
+            "INSERT INTO proactive_ledger VALUES "
+            "('d1','deskmate_suggestion','old_story_recall','旧日记',"
+            "'2026-12-16T10:05:00','2026-12-16T10:05:00')"
+        )
+        con.execute(
+            "INSERT INTO proactive_ledger VALUES "
+            "('d2','deskmate_suggestion','old_story_recall','旧日记',"
+            "'2026-12-16T10:06:00','2026-12-16T10:06:00')"
+        )
+        con.commit()
+    finally:
+        con.close()
+    rows = today_delivered_suggestions(base, NOW)
+    assert [r["kind"] for r in rows] == ["writing_review", "old_story_recall"]
+    assert today_suggestion_counts(base, NOW) == {"task": 1, "human": 1, "other": 0}
+    assert proactive_daily_cap_reason(base, "relationship_recall", NOW) == ""
+
+    # commitment_nudge 不走台账，由 xiaojie-proactive 写送达回执；按任务侧计入
+    receipt = {
+        "delivered_at": "2026-12-16T11:00:00",
+        "kind": "commitment_nudge",
+        "content": "《夜不收》你说了这周要改，还一条没动",
+        "evidence": "writing/commitments.json",
+    }
+    (base / "proactive_nudge_receipts.jsonl").write_text(
+        json.dumps(receipt, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    rows2 = today_delivered_suggestions(base, NOW)
+    assert [r["kind"] for r in rows2] == [
+        "writing_review",
+        "old_story_recall",
+        "commitment_nudge",
+    ]
+    assert today_suggestion_counts(base, NOW) == {"task": 2, "human": 1, "other": 0}
+
+
+def test_pending_cloud_audit_rows_do_not_consume_quota(tmp_path):
+    base = _make_base(tmp_path)
+    NOW17 = dt.datetime(2026, 12, 17, 8, 5)
+    con = sqlite3.connect(str(base / "deskmate.db"))
+    try:
+        for rid, kind in (
+            ("p-task", "task_reminder"),
+            ("p-human", "old_story_recall"),
+            ("p-self", "self_expression"),
+        ):
+            con.execute(
+                "INSERT INTO proactive_ledger VALUES "
+                "(?, 'cloud_audit', ?, '未送达判定', '2026-12-17T08:00:00', NULL)",
+                (rid, kind),
+            )
+        con.commit()
+    finally:
+        con.close()
+    assert today_suggestion_counts(base, NOW17) == {"task": 0, "human": 0, "other": 0}
+    assert task_daily_cap_reason(base, "writing_review", NOW17) == ""
+    assert proactive_daily_cap_reason(base, "self_expression", NOW17) == ""
+    assert proactive_daily_cap_reason(base, "old_story_recall", NOW17) == ""
 
 
 def test_proactive_daily_caps_stop_repeat_spam(tmp_path):

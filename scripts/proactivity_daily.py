@@ -5,8 +5,8 @@
     python scripts/proactivity_daily.py --date 2026-12-16
     python scripts/proactivity_daily.py --json
 
-只读：heartbeat JSON + proactive_ledger（只读 SQLite）+ 人的触发源（只读）。
-不调 LLM、不写状态。B1/B2 的逐日核对入口。
+只读：heartbeat JSON + proactive_ledger（只读 SQLite）+ nudge 回执 JSONL
++ 人的触发源（只读）。不调 LLM、不写状态。B1/B2 的逐日核对入口。
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -26,53 +25,21 @@ from deskmate.proactivity.human_triggers import (  # noqa: E402
     build_human_triggers,
     classify_kind,
     format_human_triggers,
+    today_delivered_suggestions,
     today_suggestion_counts,
 )
-
-TELEMETRY_KINDS = {"task_result", "task_anomaly", "memory_write_error"}
-
-
-def _rows(base: Path, day: str) -> list[dict]:
-    db = base / "deskmate.db"
-    if not db.is_file():
-        return []
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
-    try:
-        rows = con.execute(
-            "SELECT id, source, kind, content, evidence, payload, status, confidence, "
-            "created_at, delivered_at FROM proactive_ledger "
-            "WHERE (substr(created_at,1,10) = ? OR substr(delivered_at,1,10) = ?) "
-            "ORDER BY created_at",
-            (day, day),
-        ).fetchall()
-    except sqlite3.Error:
-        rows = []
-    finally:
-        con.close()
-    out = []
-    for r in rows:
-        d = dict(r)
-        if d.get("kind") in TELEMETRY_KINDS:
-            continue
-        out.append(d)
-    return out
 
 
 def build_report(base: Path, day: str) -> dict:
     hb = read_heartbeat(base)
     same_day = (hb.get("ticks_date") == day)
     judge_same = (hb.get("judge_date") == day)
-    rows = _rows(base, day)
-    # 「说了」＝ 今日送达过的主动建议（有 delivered_at 或 delivered/acknowledged/actioned）
-    said = [
-        r
-        for r in rows
-        if (r.get("delivered_at") or "")[:10] == day
-        or r.get("status") in ("delivered", "acknowledged", "actioned")
-    ]
-    counts = today_suggestion_counts(base, _dt.datetime.fromisoformat(day + "T12:00:00"))
-    triggers = build_human_triggers(base, _dt.datetime.fromisoformat(day + "T12:00:00"))
+    day_dt = _dt.datetime.fromisoformat(day + "T12:00:00")
+    # 「说了」＝ 今天真正送达的主动建议（delivered_at 当天的台账凭证 + commitment_nudge 回执；
+    # 与 B1/配额共用同一个口径，pending 判定行不再算「说了」也不再占额度）
+    said = today_delivered_suggestions(base, day_dt)
+    counts = today_suggestion_counts(base, day_dt)
+    triggers = build_human_triggers(base, day_dt)
     return {
         "day": day,
         "heartbeat": {

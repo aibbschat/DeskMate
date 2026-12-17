@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mergeFresh, pruneStale, selectFresh, writeQueue } from "../index.js";
+import { buildNudgeReceipt, recordNudgeReceipt } from "../index.js";
 
 const NOW = 1_700_000_000_000; // ms
 
@@ -77,6 +78,33 @@ test("空数组", () => {
   const r = selectFresh([], NOW);
   assert.equal(r.deliver, null);
   assert.equal(r.stale + r.backlog + r.invalid, 0);
+});
+
+test("commitment_nudge 送达回执：本地时间戳、只给 nudge 落盘", () => {
+  const nowMs = new Date(2026, 11, 17, 8, 11, 5).getTime(); // 本地时间，不依赖时区
+  const nudge = {
+    kind: "commitment_nudge",
+    summary: "《夜不收》你说了这周要改，还一条没动",
+  };
+  const receipt = buildNudgeReceipt(nudge, nudge.summary, nowMs);
+  assert.equal(receipt.delivered_at, "2026-12-17T08:11:05");
+  assert.equal(receipt.kind, "commitment_nudge");
+  assert.equal(receipt.evidence, "writing/commitments.json");
+  assert.equal(receipt.content, nudge.summary);
+
+  const dir = mkdtempSync(join(tmpdir(), "proactive-receipt-"));
+  const path = join(dir, "proactive_nudge_receipts.jsonl");
+  // 非 nudge 不写回执（它们走台账 delivered 凭证）
+  assert.equal(recordNudgeReceipt(path, { kind: "self_expression" }, "x", nowMs), null);
+  assert.throws(() => readFileSync(path, "utf8"));
+  // nudge 写一行可被 Python 侧解析的 JSONL
+  const saved = recordNudgeReceipt(path, nudge, nudge.summary, nowMs);
+  assert.ok(saved);
+  const lines = readFileSync(path, "utf8").trim().split("\n");
+  assert.equal(lines.length, 1);
+  const parsed = JSON.parse(lines[0]);
+  assert.equal(parsed.kind, "commitment_nudge");
+  assert.equal(parsed.delivered_at, "2026-12-17T08:11:05");
 });
 
 // -- pruneStale：没有 session 时不让文件无限长 ---------------------------------

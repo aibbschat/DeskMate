@@ -9,6 +9,13 @@
 - **不计入**：12-16（基线日，也是刷屏事故日，台账 59 条）、12-17（排障/调参日）。
   窗口重置依据：计划 §4「P5 事故与修复（2026-12-17 早，7 天窗口重置）」。
 - **退出判据**：B1–B5 五条全过才算 P5 收口；任一条不过就停，不上 UI、不扩场景。
+- **B1 与配额口径（2026-12-17 晚修正，Day 1 起生效）**：只统计「真正送达」——
+  台账 `delivered_at` 当天的送达行（`deskmate_suggestion`），按 `(kind, 正文)` 去重；
+  `cloud_audit` 的 pending 判定行不再计入（之前同一条建议落 pending + delivered 两行，
+  B1 被多算未送达项、每日总额配额 3 条实际最多只说出 2 条）。`commitment_nudge`
+  （xiaojie-writing 直投队列、不走台账）由 `xiaojie-proactive` 送达后写
+  `~/.deskmate/proactive_nudge_receipts.jsonl`，按 task 侧单列计入 B1/配额；
+  `task_result / task_anomaly / memory_write_error` 是遥测，不计。
 
 | # | 判据 | 怎么核 | 谁判 |
 |---|---|---|---|
@@ -65,15 +72,16 @@ cd ~/workspace/openworker-brain
   拉起（macOS 没有 setsid 命令）；`xiaojie_up.sh` 起 openworker-server 与 DSH web
   都改走它。验证：重启后两进程 `PPID=1 / PGID=PID`（各自独立会话/进程组），
   tick 19:37:57 恢复。
-- DSH 的 token URL 不随重启变（仍是 `http://127.0.0.1:18400/?token=Wrj4…`），
-  旧标签页刷新即可。
+- DSH 的 token URL 每次重启都会变（日志里每条 `dsh web: http://127.0.0.1:18400/?token=…`
+  都不同：20:55 这次是 `I1nw…`）。旧标签页不能靠刷新复用，重新打开 `xiaojie_up.sh`
+  输出的最新地址即可（或从 `~/.cache/xiaojie-lab/logs/dsh-web.log` 取最后一条）。
 
 ## 台账
 
 | 日期 | 角色 | task / human / other | 非任务占比 | said | judge 解析失败 | B1 | B2 | B3 | B4 | B5 | 备注 |
 |---|---|---|---|---|---:|---:|---|---|---|---|---|---|
 | 12-16 | 基线·事故日 | 1 / 41 / 15 | 98% | 39 | 0 | ✗ 不计 | — | — | — | — | 刷屏事故：台账 59 条（拟当日 55→59），`old_story_recall` 22 / `generic` 14 / `self_expression` 13 / `relationship_recall` 6 |
-| 12-17 | 排障·调参日 | 1 / 7 / 0 | 88% | 5 | **19** | ✗ 不计 | ✓ evidence 全有 | — | — | — | 08:23 配额修复；08:23 后 0 条主动建议（91 次 P5 配额跳过、10 次 B1 任务配额跳过）。**主动 tick 只跑到 14:19**：14:19:30 openworker-server 收到 SIGTERM 干净退出（同一时刻 OpenCode 日志 `shutdown started signal=SIGTERM role=cli` 06:19:30.920Z，差 78ms——很可能是同一次外部终止/同进程组连坐）；**DSH 聊天不受影响**（session 证据：16:58–17:35 还有 5 轮正常对话）。19:15 重新拉起（tick 19:17:50 恢复）。台账 11 条 = 8 条主动建议（含 2 对重复）+ 3 条 `task_result`（09:54/10:43/13:53，不算主动建议）。10:37 的 judge 重试修复当时未加载（进程 08:22:37 启动），19:15 重启后才生效 |
+| 12-17 | 排障·调参日 | 0 / 5 / 0 | 100% | 5 | **19** | ✗ 不计 | ✓ evidence 全有 | — | — | — | 08:23 配额修复；08:23 后 0 条主动建议（134 次 P5 配额跳过、10 次 B1 任务配额跳过；截至 21:00）。**主动 tick 只跑到 14:19**：14:19:30 openworker-server 收到 SIGTERM 干净退出（同一时刻 OpenCode 日志 `shutdown started signal=SIGTERM role=cli` 06:19:30.920Z，差 78ms——很可能是同一次外部终止/同进程组连坐）；**DSH 聊天不受影响**（session 证据：16:58–17:35 还有 5 轮正常对话）。19:15 重新拉起（tick 19:17:50 恢复）。台账 11 条 = 8 条建议相关（5 条 delivered + 3 条 pending：2 条 old_story 重复判定 + 1 条未送达 task_reminder）+ 3 条 `task_result`（09:54/10:43/13:53，不算主动建议）。10:37 的 judge 重试修复当时未加载（进程 08:22:37 启动），19:15 重启后才生效。**口径修正后**：5 条 delivered 全 human（原 1/7/0=88% 是多算了 3 条 pending）；另有 1 条 `commitment_nudge` 早间实际送达但当时未写回执（若计入则 task 1/human 5=83%，Day 1 起由回执计入） |
 | 12-18 | Day 1 | | | | | | | | | | |
 | 12-19 | Day 2 | | | | | | | | | | |
 | 12-20 | Day 3 | | | | | | | | | | |
@@ -81,6 +89,34 @@ cd ~/workspace/openworker-brain
 | 12-22 | Day 5 | | | | | | | | | | |
 | 12-23 | Day 6 | | | | | | | | | | |
 | 12-24 | Day 7 | | | | | | | | | | |
+
+### B1/配额口径修正（2026-12-17 晚，Day 1 前最后一处调参）
+
+12-17 试跑复盘发现日报 `[B1 配比] task 1 / human 7 / other 0（88%）` 与配额都在按
+**台账行数**计数，而不是按「真正说出口」：
+- 一条 `SUGGEST` 会落两行：`cloud_audit` 的 pending 判定行 + `deskmate_suggestion`
+  的 delivered 送达凭证；08:23 前当天 8 行里只有 5 条 delivered，3 条 pending 中有
+  2 条是重复判定、1 条 `task_reminder` 从未送达（dsh-web.log 无投递）。
+- `proactive_daily_cap_reason` 用同一计数做每日总额 3 条闸门：新一天一条建议生出
+  两行，最多只会说出 2 条；未送达 pending 也占额度。
+- `commitment_nudge` 由 `xiaojie-writing` 直投队列、不进台账，B1 漏算。
+
+**修法**（`deskmate/proactivity/human_triggers.py` + `scripts/proactivity_daily.py` +
+`dsh-plugins/xiaojie-proactive/index.js`）：
+- 新增唯一只读入口 `today_delivered_suggestions()`：只取 `substr(delivered_at,1,10)=当天`
+  的台账送达行，按 `(kind, 正文)` 去重；`pending` 判定行不计数、不占配额。
+- `today_suggestion_kind_counts()` / `today_suggestion_counts()` / 日报 `said` 全部改走它；
+  `task_daily_cap_reason` / `proactive_daily_cap_reason` 自动只数已送达。
+- `commitment_nudge` 归 task 侧；`xiaojie-proactive` 在 `agent.followup()` 成功后
+  追加 `~/.deskmate/proactive_nudge_receipts.jsonl` 送达回执（队列里攒着没说不算），
+  `today_delivered_suggestions()` 把回执一起并入（`来源=xiaojie-proactive`）。
+- 单测：`tests/test_human_triggers.py` 新增 pending 不计/内容去重/nudge 回执三例；
+  `dsh-plugins/xiaojie-proactive/test/index.test.js` 新增回执本地时间与只写 nudge 一例。
+
+**12-17 重算**：新口径下 5 条送达全为 human（100%）；另有 1 条早间
+`commitment_nudge` 实际送达但当时没有回执代码，若计入为 task 1 / human 5（83%）。
+Day 1 起回执正常落盘。待确认：`proactivity_daily.py` 现在 `[说了]` 只列 delivered
+（pending 判定行不再显示，台账仍保留作证据）。
 
 ## 12-17 实测发现（会在窗口内污染数据，已修）
 

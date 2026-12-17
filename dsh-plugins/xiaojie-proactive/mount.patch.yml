@@ -3,6 +3,8 @@
       name: './index.js'
       config:
         queuePath: /Users/xiaocheng/.cache/xiaojie-lab/proactive-queue.jsonl
+        # commitment_nudge 送达回执（Python 侧 B1/配额读这个 + 台账 delivered 行）
+        receiptPath: /Users/xiaocheng/.deskmate/proactive_nudge_receipts.jsonl
         intervalMs: 1500
         # 一次只投一条：同时有两条以上没过期，是上游开得太密，不是这里排队倒给用户。
         maxPerTick: 1
