@@ -41,6 +41,10 @@ cd ~/workspace/openworker-brain
 - 心跳 JSON 里 tick/judge 只有「当天」一份，隔天会被覆盖：所以补采只能补台账原文与
   人的触发源，**tick/judge 必须在当天 23:55 的快照里**。漏跑那天的 heartbeat 记 0，
   台账/B1 仍有效（分母是台账条目）。
+- `scripts/xiaojie_up.sh` 每次拉起也顺手补一遍（默认只补到**昨天**，不会生成今天
+  的半截快照挡住 23:55 的正式快照）；本机由 OpenCode 定时任务执行 23:55 那条。
+  定时任务挂在 OpenCode 里，电脑关机/OpenCode 没开时不会触发——下次拉起或下次
+  定时任务会补上缺的日期（心跳除外）。
 
 ## 台账
 

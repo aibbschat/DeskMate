@@ -91,5 +91,9 @@ else
   say "提示：日志里还没见到 DSH token URL；等几秒看 $DSH_LOG"
 fi
 
+# 4) P5 实测快照补采（只补到昨天，缺失日期才写；失败不影响启动）
+"$ROOT/.venv/bin/python" "$ROOT/scripts/p5_snapshot.py" \
+  >>"$LOG_DIR/p5-snapshot.log" 2>&1 || true
+
 say "已就绪：器官 4 个 / openworker-server :${SERVER_PORT} / DSH :${DSH_PORT}"
 [ -n "${URL:-}" ] && say "DSH 地址：${URL}"
