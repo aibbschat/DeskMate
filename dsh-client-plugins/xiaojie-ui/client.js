@@ -261,6 +261,14 @@ html:root {
   --dsw-radius-xl: 22px;
   --dsw-radius-panel: 28px;
 }
+
+/* ── 状态行扫光：去掉重影 ──────────────────────────────────────────────
+   .running 里的 TextShimmer 会渲染第二份文字（span[aria-hidden][inert]），
+   靠 .sweep / .highlight 两条反向 transform 动画互相抵消。相位一旦失步或
+   重绘掉帧，副本就偏出一整步（约 6px），露出截图里那种淡蓝、左端缺字的
+   重影。这里直接不渲染副本，只留实线文字；颜色走 token，浅/暗两套各自成立。*/
+[data-chat-running] [data-shimmer] > span[aria-hidden="true"][inert] { display: none !important; }
+[data-chat-running] [data-shimmer] { color: var(--dsw-alias-label-deep-diving); }
 `
 
 
