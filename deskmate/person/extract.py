@@ -749,7 +749,12 @@ def extract_from_commitments(path: Path) -> list[Entry]:
             ensure_ascii=False,
         )
         ev = Evidence(src="commitments", ref=f"commitments:{cid}", quote=quote, date=promised_at)
-        status_label = {"not_started": "尚未开始", "done": "已完成", "dropped": "已放弃"}.get(status, status)
+        status_label = {
+            "not_started": "尚未开始",
+            "in_progress": "进行中",
+            "done": "已完成",
+            "dropped": "已放弃",
+        }.get(status, status)
         out.append(
             Entry(
                 category="promise",
@@ -764,7 +769,10 @@ def extract_from_commitments(path: Path) -> list[Entry]:
         )
         blocker = str(item.get("blocker") or "")
         reason_quote = str(item.get("reason_quote") or "")
-        if blocker or reason_quote:
+        # 「当前还没动 / 卡在 N 条」只是 not_started 时成立的快照。一旦开始做
+        # （in_progress）或已完结，再抽这条就是把旧账当成现状注入——萧哥 12-17
+        # 校准时已作废过一条这类旧快照，这里从源头不再生成。
+        if status == "not_started" and (blocker or reason_quote):
             parts = [f"《{book}》当前还没动"]
             if reason_quote:
                 parts.append(f"他给的原因：「{reason_quote}」")
