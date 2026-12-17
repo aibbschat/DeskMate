@@ -45,6 +45,10 @@ cd ~/workspace/openworker-brain
   的半截快照挡住 23:55 的正式快照）；本机由 OpenCode 定时任务执行 23:55 那条。
   定时任务挂在 OpenCode 里，电脑关机/OpenCode 没开时不会触发——下次拉起或下次
   定时任务会补上缺的日期（心跳除外）。
+- 定时任务 id：`aut_281e62f16001j64E91UztIT45d`（OpenCode 的 automation，存在
+  `~/.local/share/opencode/opencode.db` 的 `automation` 表；2026-12-17 核对：
+  `status=active`、`trigger={"type":"cron","cron":"55 23 * * *","tz":"Asia/Shanghai"}`、
+  `next_due_at` = 2026-12-17 23:55、`run_count=0`）。要停就把它改成 paused，别删脚本。
 
 ## 台账
 
