@@ -1,0 +1,6 @@
+# 小桔皮肤「晨雾」：只挂客户端，后端不新增任何服务。
+# 打包安装后由 package.json 的 dsh.bundle.patch 自动带入；
+# 直接从仓库起服务时由 scripts/xiaojie_dsh.sh 以 --patch 传入。
+- insert:
+    - id: xiaojie-ui
+      name: './index.js'

@@ -191,8 +191,18 @@ export_api_key
 isolate_home
 
 PATCHES=(--patch "$OVERLAY")
-for p in "$ROOT"/dsh-plugins/*/mount.patch.yml; do
-  [ -e "$p" ] && PATCHES+=(--patch "$p")
+# 后端插件（dsh-plugins/）与客户端 UI 插件（dsh-client-plugins/）分开两仓：
+# 前者受门禁 300 行/服务端单测约束，后者只是浏览器皮肤，不参与服务端加载。
+# 默认加载晨雾皮肤 xiaojie-ui；要对比校样皮肤：XJ_CLIENT_PLUGINS=xiaojie-proof。
+# （多套皮肤同时挂会抢 single slot、互相覆盖 token；必须二选一。）
+CLIENT_PLUGIN="${XJ_CLIENT_PLUGINS:-xiaojie-ui}"
+for p in "$ROOT"/dsh-plugins/*/mount.patch.yml "$ROOT"/dsh-client-plugins/*/cordis.patch.yml; do
+  [ -e "$p" ] || continue
+  case "$p" in
+    */dsh-client-plugins/*)
+      case "$p" in */dsh-client-plugins/"${CLIENT_PLUGIN}"/*) ;; *) continue ;; esac ;;
+  esac
+  PATCHES+=(--patch "$p")
 done
 
 say "启动 DSH：${DSH_ARGS[*]:-web}"

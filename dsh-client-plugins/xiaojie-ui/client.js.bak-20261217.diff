@@ -1,0 +1,65 @@
+--- client.js.bak-20261217	2026-12-17 10:03:51
++++ client.js	2026-12-17 10:04:30
+@@ -49,15 +49,15 @@
+ color: var(--dsw-alias-label-primary);
+ font-size: 14px; line-height: 1.6;
+ --xj-card-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 74%, transparent);
+---xj-card-border: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent);
+---xj-card-shadow: 0 24px 52px -38px rgba(60, 64, 110, .55), 0 2px 10px rgba(60, 64, 110, .04);
++--xj-card-border: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
++--xj-card-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 20px -8px rgba(0, 0, 0, .08), 0 28px 60px -28px rgba(0, 0, 0, .16);
+ --xj-inset-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 52%, transparent);
+ --xj-strip-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 62%, transparent);
+ }
+ body[data-ds-dark-theme] .xj-today {
+ --xj-card-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 66%, transparent);
+ --xj-card-border: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+---xj-card-shadow: 0 24px 52px -38px rgba(0, 0, 0, .85), 0 2px 10px rgba(0, 0, 0, .22);
++--xj-card-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 8px 20px -8px rgba(0, 0, 0, .12), 0 28px 60px -28px rgba(0, 0, 0, .24);
+ --xj-inset-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 46%, transparent);
+ --xj-strip-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 70%, transparent);
+ }
+@@ -137,8 +137,8 @@
+ .xj-quote { margin: 14px 0 0; font-size: 19px; line-height: 1.65; font-weight: 500; letter-spacing: .01em; }
+ .xj-meta { margin-top: 12px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+ 
+-.xj-progress { display: flex; gap: 6px; margin-top: 16px; }
+-.xj-block { flex: 1 1 0; height: 12px; border-radius: 4px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
++.xj-progress { display: flex; gap: 4px; margin-top: 16px; }
++.xj-block { flex: 1 1 0; height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+ .xj-block.is-on { background: var(--dsw-alias-state-success-primary); }
+ .xj-progress__axis { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--dsw-alias-label-caption); }
+ 
+@@ -250,6 +250,17 @@
+ }
+ .xj-idea:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }
+ .xj-idea svg { color: var(--dsw-alias-state-business-primary); }
++/* ── 几何令牌覆盖：xiaojie-ui 的圆角档位 ─────────────────────────────
++   宿主默认只有 4/6/12/16/24 这类偏紧的档位，卡片、侧栏、下拉、气泡
++   各自吸到不同数值，曲线就碎。这里统一成一套柔和档位。 */
++html:root {
++  --dsw-radius-xs: 6px;
++  --dsw-radius-sm: 10px;
++  --dsw-radius-md: 14px;
++  --dsw-radius-lg: 18px;
++  --dsw-radius-xl: 22px;
++  --dsw-radius-panel: 28px;
++}
+ `
+ 
+ 
+@@ -454,10 +465,10 @@
+       '--dsw-alias-turn-trigger-bg-hover': { light: 'rgba(255, 255, 255, 0.86)', dark: 'rgba(42, 46, 64, 0.86)' },
+       '--dsw-alias-settings-card-fill': { light: 'rgba(255, 255, 255, 0.8)', dark: 'rgba(30, 33, 47, 0.8)' },
+       '--dsw-alias-settings-card-stroke': { light: 'rgba(255, 255, 255, 0.9)', dark: 'rgba(255, 255, 255, 0.08)' },
+-      '--dsw-alias-border-l1': { light: 'rgba(60, 62, 98, 0.07)', dark: 'rgba(255, 255, 255, 0.07)' },
+-      '--dsw-alias-border-l2': { light: 'rgba(60, 62, 98, 0.12)', dark: 'rgba(255, 255, 255, 0.11)' },
+-      '--dsw-alias-border-l3': { light: 'rgba(60, 62, 98, 0.16)', dark: 'rgba(255, 255, 255, 0.15)' },
+-      '--dsw-alias-border-l4': { light: 'rgba(60, 62, 98, 0.22)', dark: 'rgba(255, 255, 255, 0.21)' },
++      '--dsw-alias-border-l1': { light: 'rgba(60, 62, 98, 0.04)', dark: 'rgba(255, 255, 255, 0.04)' },
++      '--dsw-alias-border-l2': { light: 'rgba(60, 62, 98, 0.075)', dark: 'rgba(255, 255, 255, 0.075)' },
++      '--dsw-alias-border-l3': { light: 'rgba(60, 62, 98, 0.11)', dark: 'rgba(255, 255, 255, 0.11)' },
++      '--dsw-alias-border-l4': { light: 'rgba(60, 62, 98, 0.16)', dark: 'rgba(255, 255, 255, 0.16)' },
+       '--dsw-alias-label-primary': { light: '#2B2C3A', dark: '#ECEDF5' },
+       '--dsw-alias-label-secondary': { light: '#5F6176', dark: '#A9ADBF' },
+       '--dsw-alias-label-tertiary': { light: '#8A8CA2', dark: '#8286A0' },
