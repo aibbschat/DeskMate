@@ -72,9 +72,13 @@ cd ~/workspace/openworker-brain
   拉起（macOS 没有 setsid 命令）；`xiaojie_up.sh` 起 openworker-server 与 DSH web
   都改走它。验证：重启后两进程 `PPID=1 / PGID=PID`（各自独立会话/进程组），
   tick 19:37:57 恢复。
-- DSH 的 token URL 每次重启都会变（日志里每条 `dsh web: http://127.0.0.1:18400/?token=…`
-  都不同：20:55 这次是 `I1nw…`）。旧标签页不能靠刷新复用，重新打开 `xiaojie_up.sh`
-  输出的最新地址即可（或从 `~/.cache/xiaojie-lab/logs/dsh-web.log` 取最后一条）。
+- DSH 的 token URL 每次重启都会变（`~/.cache/xiaojie-lab/logs/dsh-web.log` 里每条
+  `dsh web: http://127.0.0.1:18400/?token=…` 都不同）。旧标签页不能靠刷新复用，
+  重新打开 `xiaojie_up.sh` 输出的最新地址（也写在 `~/.cache/xiaojie-lab/dsh-url.txt`）
+  即可，或从日志取最后一条。
+- `xiaojie_up.sh` 原先在端口就绪后立刻 `grep` 日志，race 时抓到上一次残留 token
+  （12-17 21:00 实测打印了旧地址）；已改为启动前记日志字节偏移、只读本次新写入的部分，
+  重启实测打印地址与日志末条一致。
 
 ## 台账
 

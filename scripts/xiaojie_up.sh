@@ -68,6 +68,9 @@ fi
 
 # 3) DSH web
 DSH_LOG="$LOG_DIR/dsh-web.log"
+DSH_LOG_START=0
+[ -f "$DSH_LOG" ] && DSH_LOG_START=$(wc -c <"$DSH_LOG" | tr -d ' ')
+DSH_LAUNCHED=0
 if port_up "$DSH_PORT"; then
   say "DSH web 已在 ${DSH_PORT}"
 else
@@ -75,6 +78,7 @@ else
   "$PY" "$ROOT/scripts/xiaojie_detach.py" "$DSH_LOG" -- \
     "$ROOT/scripts/xiaojie_dsh.sh" --no-serve --port "$DSH_PORT" --no-open \
     >/dev/null || die "DSH web 拉不起来"
+  DSH_LAUNCHED=1
   ok=0
   for i in $(seq 1 60); do
     if port_up "$DSH_PORT"; then ok=1; break; fi
@@ -88,9 +92,16 @@ else
   say "DSH web 就绪（${i}s）"
 fi
 
+# token 每次启动都变：刚拉起的进程只认这次启动之后写进日志的 URL，
+# 否则会抓到上一次残留的 token（12-17 实测重启后脚本打印了旧地址）。
 URL=""
 for i in $(seq 1 15); do
-  URL="$(grep -o "http://127.0.0.1:${DSH_PORT}/?token=[A-Za-z0-9_-]*" "$DSH_LOG" 2>/dev/null | tail -1)"
+  if [ "$DSH_LAUNCHED" = 1 ]; then
+    URL="$(tail -c +$((DSH_LOG_START + 1)) "$DSH_LOG" 2>/dev/null \
+      | grep -o "http://127.0.0.1:${DSH_PORT}/?token=[A-Za-z0-9_-]*" | tail -1)"
+  else
+    URL="$(grep -o "http://127.0.0.1:${DSH_PORT}/?token=[A-Za-z0-9_-]*" "$DSH_LOG" 2>/dev/null | tail -1)"
+  fi
   [ -n "$URL" ] && break
   sleep 1
 done
