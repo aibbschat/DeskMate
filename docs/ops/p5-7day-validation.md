@@ -31,24 +31,29 @@ cd ~/workspace/openworker-brain
 
 （文本版不加 `--json`，用于肉眼读直方图与「[说了]」逐条依据。）
 
-### 定时采集（2026-12-17 补上）
+### 定时采集（2026-12-17 首次补上；当晚按「23:55 电脑早关机」修正）
 
-- `scripts/p5_snapshot.py` 扫窗口逐天补缺失快照（已有文件不覆盖，`--force` 才重写），
-  只读、不调 LLM。定时任务每天 23:55（Asia/Shanghai）跑一次：
+- **主路径：开机时采上一天**。`scripts/xiaojie_up.sh` 在启动 `openworker-server`
+  **之前**调 `scripts/p5_snapshot.py`（顺序不能反！）。关机/重启不会清心跳文件，
+  `~/.deskmate/proactive_heartbeat.json` 里还留着上一个活跃日的 tick/judge；
+  server 一 tick 就会把日期翻到今天，昨天的计数归零。关机后的时段本来就没有
+  新 tick，所以前一晚关机前的心跳就是那一天的终值。
+- **兜底：OpenCode 定时任务每小时 :55**（Asia/Shanghai）再刷一次当天快照，覆盖
+  「不关机/熬夜跨零点」的场景；命令不带 `--end`（脚本自己看心跳日期）：
   ```bash
-  cd ~/workspace/openworker-brain && .venv/bin/python scripts/p5_snapshot.py --end "$(date +%F)"
+  cd ~/workspace/openworker-brain && .venv/bin/python scripts/p5_snapshot.py
   ```
-- 心跳 JSON 里 tick/judge 只有「当天」一份，隔天会被覆盖：所以补采只能补台账原文与
-  人的触发源，**tick/judge 必须在当天 23:55 的快照里**。漏跑那天的 heartbeat 记 0，
-  台账/B1 仍有效（分母是台账条目）。
-- `scripts/xiaojie_up.sh` 每次拉起也顺手补一遍（默认只补到**昨天**，不会生成今天
-  的半截快照挡住 23:55 的正式快照）；本机由 OpenCode 定时任务执行 23:55 那条。
-  定时任务挂在 OpenCode 里，电脑关机/OpenCode 没开时不会触发——下次拉起或下次
-  定时任务会补上缺的日期（心跳除外）。
-- 定时任务 id：`aut_281e62f16001j64E91UztIT45d`（OpenCode 的 automation，存在
-  `~/.local/share/opencode/opencode.db` 的 `automation` 表；2026-12-17 核对：
-  `status=active`、`trigger={"type":"cron","cron":"55 23 * * *","tz":"Asia/Shanghai"}`、
-  `next_due_at` = 2026-12-17 23:55、`run_count=0`）。要停就把它改成 paused，别删脚本。
+- **口径**：`p5_snapshot.py` 默认采到「心跳最后活跃日与昨天里较晚的那个」，窗口内
+  缺失日期补写；已有快照不覆盖，**只有心跳仍停留在那天（未定稿）或 `--force` 才重写**。
+  只读、不调 LLM。
+- **限制（诚实记）**：心跳只有「当天」一份。如果电脑睡眠过夜（没关机、进程没重启），
+  唤醒后 server 先 tick 把日期翻新，就没法再定稿昨天——只能吃最后一次 :55 兜底
+  快照（会缺睡前的尾巴），tick/judge 可能偏小；台账与人的触发源不受影响，可补全。
+  真正关机再开机（走 `小桔.command` / `xiaojie_up.sh`）是准的。
+- 定时任务 id：`aut_28400b3d70019WHRN2VOHeEE4K`（OpenCode automation，表在
+  `~/.local/share/opencode/opencode.db`；2026-12-17 核对 `status=active`、
+  `trigger={"type":"cron","cron":"55 * * * *","tz":"Asia/Shanghai"}`）。要停就
+  pause，别删脚本；`xiaojie_up.sh` 那条不依赖它。
 
 ### 服务拉起：别再被父进程连坐（2026-12-17 晚）
 

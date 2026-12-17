@@ -32,6 +32,13 @@ mkdir -p "$LOG_DIR"
 # 1) 器官服务
 "$ROOT/scripts/xiaojie_services.sh" ensure || die "器官服务没起来；看 $LOG_DIR/*.log"
 
+# 2) P5 实测快照（必须在 openworker-server 启动前跑！）
+#    心跳文件只留当天一份；关机/重启不会清它，但 server 一 tick 就会把日期
+#    翻到今天、昨天的 tick/judge 归零。趁它没起把上一个活跃日定稿。
+#    脚本只读、失败不影响启动；无缺失时是空跑。
+"$ROOT/.venv/bin/python" "$ROOT/scripts/p5_snapshot.py" \
+  >>"$LOG_DIR/p5-snapshot.log" 2>&1 || true
+
 # 2) OpenWorker server（后台主动 tick 的唯一驱动）
 if port_up "$SERVER_PORT"; then
   say "openworker-server 已在 ${SERVER_PORT}"
@@ -95,10 +102,6 @@ if [ -n "$URL" ]; then
 else
   say "提示：日志里还没见到 DSH token URL；等几秒看 $DSH_LOG"
 fi
-
-# 4) P5 实测快照补采（只补到昨天，缺失日期才写；失败不影响启动）
-"$ROOT/.venv/bin/python" "$ROOT/scripts/p5_snapshot.py" \
-  >>"$LOG_DIR/p5-snapshot.log" 2>&1 || true
 
 say "已就绪：器官 4 个 / openworker-server :${SERVER_PORT} / DSH :${DSH_PORT}"
 [ -n "${URL:-}" ] && say "DSH 地址：${URL}"
