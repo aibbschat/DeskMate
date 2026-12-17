@@ -3,7 +3,9 @@
 为什么单独一块：原来的主动推理只盯「桌面 + 写稿进度 + 待办」，judge 能看到的
 全是「该干活了」。这里从人这一侧补三类候选（只给线索，让 judge 自己决定说不说）：
 
-- 日子：`~/.deskmate/person/dates.json` 里的生日 / 纪念日（未来 N 天或今天）
+- 日子：`~/.deskmate/person/dates.json` 里的生日 / 纪念日（未来 N 天或今天）。
+  支持农历条目（`lunar_month`/`lunar_day`，可选 `lunar_leap`）：每年换算成当年公历，
+  解决「农历生日每年公历日期不同」；农历库缺失时农历条目跳过、公历条目照常（fail-open）。
 - 关系：现实人物里久未提到的人（从 memory_chunks / loved_entries / emotion_log
   找最近一次被提到；脱敏名单里的姓名用角色称呼代替，不把姓名再送出去）
 - 旧事：悬着的 active intents + 旧 loved_entries（按天轮换一条）
@@ -28,6 +30,45 @@ from pathlib import Path
 from typing import Any
 
 DATE_RE = re.compile(r"20\d{2}-\d{2}-\d{2}")
+
+
+def _load_lunar_converter():
+    """农历→公历转换器（懒加载）。缺库/任何异常都返回 None —— 农历条目跳过、
+    公历条目照常，绝不因可选依赖拖垮整个触发源（云端没装 zhdate 也不崩）。"""
+    try:
+        from zhdate import ZhDate
+
+        return ZhDate
+    except Exception:  # noqa: BLE001 — 可选依赖，缺失即降级
+        return None
+
+
+_lunar_converter = _load_lunar_converter()
+
+
+def lunar_birthday_gregorian(
+    lunar_month: int,
+    lunar_day: int,
+    today: _dt.date,
+    *,
+    lunar_leap: bool = False,
+) -> _dt.date | None:
+    """农历生日在 today 当年或次年的公历日期；换算失败/缺库返回 None。
+
+    农历每年对应的公历日期不同，所以按「今天之后最近一次」算（当年已过就顺延次年）。
+    zhdate 已与 lunardate 交叉核验（1977–2027 四个生日 + 反向换算全一致）。
+    """
+    conv = _lunar_converter
+    if conv is None:
+        return None
+    for year in (today.year, today.year + 1):
+        try:
+            d = conv(year, int(lunar_month), int(lunar_day), leap_month=bool(lunar_leap)).to_datetime().date()
+        except Exception:  # noqa: BLE001 — 该年无此闰月/非法日期，试下一年
+            continue
+        if d >= today:
+            return d
+    return None
 
 # 任务类（「该干活了」）：B1 里要 ≤50% 的那一侧
 TASK_KINDS = frozenset({
@@ -151,7 +192,13 @@ def _person_aliases(base: Path) -> dict[str, str]:
 
 
 def collect_dates(base: Path, now: _dt.datetime, lookahead_days: int = 3) -> list[TriggerItem]:
-    """生日 / 纪念日：读 person/dates.json；支持 {label, date:"MM-DD"} 或 {label, month, day}。"""
+    """生日 / 纪念日：读 person/dates.json。
+
+    三种条目：
+    - {label, date:"MM-DD"} / {label, month, day}：公历固定日期
+    - {label, lunar_month, lunar_day, lunar_leap?}：农历，每年换算成公历
+    label 一律过脱敏（真名不进 judge 上下文）。农历库缺失时农历条目跳过。
+    """
     p = base / "person" / "dates.json"
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
@@ -160,6 +207,8 @@ def collect_dates(base: Path, now: _dt.datetime, lookahead_days: int = 3) -> lis
     if not isinstance(raw, list):
         return []
     today = now.date()
+    redact = _load_redact(base)
+    aliases = _person_aliases(base)
     out: list[TriggerItem] = []
     for it in raw:
         if not isinstance(it, dict):
@@ -167,6 +216,35 @@ def collect_dates(base: Path, now: _dt.datetime, lookahead_days: int = 3) -> lis
         label = str(it.get("label") or it.get("name") or "").strip()
         if not label:
             continue
+        label = _mask_names(label, redact, aliases)
+        kind = str(it.get("kind") or "日子")
+
+        # 农历分支：每年换算，命中窗口内才输出；缺库/换算失败静默跳过
+        if it.get("lunar_month") and it.get("lunar_day"):
+            if _lunar_converter is None:
+                continue
+            try:
+                lm, ld = int(it["lunar_month"]), int(it["lunar_day"])
+                leap = bool(it.get("lunar_leap", False))
+            except (TypeError, ValueError):
+                continue
+            solar = lunar_birthday_gregorian(lm, ld, today, lunar_leap=leap)
+            if solar is None:
+                continue
+            delta = (solar - today).days
+            if 0 <= delta <= lookahead_days:
+                when = "今天" if delta == 0 else ("明天" if delta == 1 else f"{delta} 天后")
+                lunar_txt = f"农历{'闰' if leap else ''}{lm}月{ld}日"
+                out.append(
+                    TriggerItem(
+                        kind="date",
+                        line=f"{label}（{kind}，{when}；{solar.isoformat()}，{lunar_txt}）",
+                        evidence=f"person/dates.json#{label}",
+                        days=delta,
+                    )
+                )
+            continue
+
         mm, dd = None, None
         date_s = str(it.get("date") or "").strip()
         m = re.match(r"^(?:\d{4}-)?(\d{1,2})-(\d{1,2})$", date_s)
@@ -187,7 +265,6 @@ def collect_dates(base: Path, now: _dt.datetime, lookahead_days: int = 3) -> lis
         delta = (nxt - today).days
         if 0 <= delta <= lookahead_days:
             when = "今天" if delta == 0 else ("明天" if delta == 1 else f"{delta} 天后")
-            kind = str(it.get("kind") or "日子")
             out.append(
                 TriggerItem(
                     kind="date",
