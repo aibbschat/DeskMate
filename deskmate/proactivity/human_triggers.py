@@ -408,17 +408,17 @@ def _day_str(now: _dt.datetime) -> str:
     return now.date().isoformat()
 
 
-def today_suggestion_counts(
+def today_suggestion_kind_counts(
     base_dir: str | Path | None,
     now: _dt.datetime | float | int | None = None,
 ) -> dict[str, int]:
-    """今天写入台账的主动建议按 task/human/other 计数（只读）。"""
+    """今天写入台账的主动建议按原始 kind 计数（只读）。"""
     base = Path(base_dir).expanduser() if base_dir else Path("~/.deskmate").expanduser()
     day = _day_str(_local_now(now))
-    counts = {"task": 0, "human": 0, "other": 0}
+    out: dict[str, int] = {}
     con = _connect(base / "deskmate.db")
     if con is None:
-        return counts
+        return out
     try:
         try:
             rows = con.execute(
@@ -431,10 +431,63 @@ def today_suggestion_counts(
         except sqlite3.Error:
             rows = []
         for kind, n in rows:
-            counts[classify_kind(kind)] += int(n)
+            out[str(kind)] = int(n)
     finally:
         con.close()
+    return out
+
+
+def today_suggestion_counts(
+    base_dir: str | Path | None,
+    now: _dt.datetime | float | int | None = None,
+) -> dict[str, int]:
+    """今天写入台账的主动建议按 task/human/other 计数（只读）。"""
+    counts = {"task": 0, "human": 0, "other": 0}
+    for kind, n in today_suggestion_kind_counts(base_dir, now).items():
+        counts[classify_kind(kind)] += int(n)
     return counts
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(name, str(default))))
+    except (TypeError, ValueError):
+        return default
+
+
+def proactive_daily_cap_reason(
+    base_dir: str | Path | None,
+    suggestion_type: str,
+    now: _dt.datetime | float | int | None = None,
+) -> str:
+    """人的触发源 / self_expression 的每日配额（2026-12-17 修昨晚刷屏）。
+
+    昨晚 21–22 点同一份「人触发源」被 judge 每 tick 反复挑中，旧 disturb 只按精确
+    suggestion_key 冷却，只要措辞变一下就全放行（实测 1 小时 30+ 条）。这里按台账
+    做硬配额：
+    - 同 kind（date/relationship/old_story）每日 1 条、三者合计 2 条
+    - self_expression 每日 1 条
+    - 所有主动建议每日总额 3 条（对齐原 DAILY_DELIVERY_CAP）
+    """
+    kind = str(suggestion_type or "").strip()
+    counts = today_suggestion_kind_counts(base_dir, now)
+    total = sum(counts.values())
+    global_cap = _env_int("DESKMATE_PROACTIVE_DAILY_CAP", 3)
+    if global_cap and total >= global_cap:
+        return f"P5 配额：今日主动建议已达总额 {global_cap} 条（已 {total}），不顺延刷屏"
+    if kind in ("date_reminder", "relationship_recall", "old_story_recall"):
+        per_kind = _env_int("DESKMATE_HUMAN_KIND_DAILY_CAP", 1)
+        human_total_cap = _env_int("DESKMATE_HUMAN_DAILY_CAP", 2)
+        human_total = sum(v for k, v in counts.items() if k in ("date_reminder", "relationship_recall", "old_story_recall"))
+        if per_kind and counts.get(kind, 0) >= per_kind:
+            return f"P5 配额：{kind} 今日已提 {counts.get(kind, 0)} 次（同 kind 上限 {per_kind}）"
+        if human_total_cap and human_total >= human_total_cap:
+            return f"P5 配额：人的触发源今日已达 {human_total_cap} 条（已 {human_total}），明天再说"
+    if kind == "self_expression":
+        cap = _env_int("DESKMATE_SELF_EXPRESSION_DAILY_CAP", 1)
+        if cap and counts.get("self_expression", 0) >= cap:
+            return f"P5 配额：self_expression 今日已提 {counts.get('self_expression', 0)} 次（上限 {cap}），不重复同一心情"
+    return ""
 
 
 def task_daily_cap_reason(

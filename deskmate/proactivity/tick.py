@@ -849,9 +849,16 @@ class ProactiveEngine:
         # P5/B1 机械闸：任务类建议每日额度（默认 1 条），不许占满主动说话的机会。
         if decision.action == ActionType.SUGGEST:
             try:
-                from deskmate.proactivity.human_triggers import task_daily_cap_reason
+                from deskmate.proactivity.human_triggers import (
+                    proactive_daily_cap_reason,
+                    task_daily_cap_reason,
+                )
 
-                _b1_block = task_daily_cap_reason(self.base_dir, judgment.suggestion_type)
+                _b1_block = task_daily_cap_reason(
+                    self.base_dir, judgment.suggestion_type
+                ) or proactive_daily_cap_reason(
+                    self.base_dir, judgment.suggestion_type
+                )
             except Exception:  # noqa: BLE001 — 配额查不到不拦（fail-open）
                 _b1_block = ""
             if _b1_block:

@@ -17,6 +17,7 @@ from deskmate.proactivity.human_triggers import (
     collect_old_stories,
     collect_relations,
     format_human_triggers,
+    proactive_daily_cap_reason,
     task_daily_cap_reason,
     today_suggestion_counts,
 )
@@ -214,3 +215,38 @@ def test_heartbeat_records_skip_reason_histogram(tmp_path):
     hb = read_heartbeat(base)
     assert hb["skip_reasons_today"]["用户刚聊过，本轮让路"] == 2
     assert hb["skip_reasons_today"]["上下文未变化"] == 1
+
+
+def test_proactive_daily_caps_stop_repeat_spam(tmp_path):
+    base = _make_base(tmp_path)
+    NOW17 = dt.datetime(2026, 12, 17, 8, 5)
+    con = sqlite3.connect(str(base / "deskmate.db"))
+    try:
+        # 人触发/自我表达当日首条放行
+        assert proactive_daily_cap_reason(base, "relationship_recall", NOW17) == ""
+        assert proactive_daily_cap_reason(base, "self_expression", NOW17) == ""
+        # 昨天实测灾难：同 kind 同日第二条必须拦、self_expression 同日第二条也拦
+        con.execute(
+            "INSERT INTO proactive_ledger VALUES "
+            "('h2','deskmate_suggestion','relationship_recall','问妻子','2026-12-17T08:00:00','2026-12-17T08:00:00')"
+        )
+        con.execute(
+            "INSERT INTO proactive_ledger VALUES "
+            "('s2','deskmate_suggestion','self_expression','松快又空','2026-12-17T08:01:00','2026-12-17T08:01:00')"
+        )
+        con.commit()
+        assert "同 kind 上限" in proactive_daily_cap_reason(base, "relationship_recall", NOW17)
+        assert "self_expression" in proactive_daily_cap_reason(base, "self_expression", NOW17)
+        # 人触发 2 条合计封顶（h2 + o2），第 3 条人触发应拦
+        assert proactive_daily_cap_reason(base, "old_story_recall", NOW17) == ""
+        con.execute(
+            "INSERT INTO proactive_ledger VALUES "
+            "('o2','deskmate_suggestion','old_story_recall','旧日记','2026-12-17T08:02:00','2026-12-17T08:02:00')"
+        )
+        con.commit()
+        # 当前总 3 条（h2/s2/o2）→ 总额封顶
+        r = proactive_daily_cap_reason(base, "old_story_recall", NOW17)
+        assert "总额" in r or "同 kind" in r
+        assert "总额" in proactive_daily_cap_reason(base, "generic", NOW17)
+    finally:
+        con.close()

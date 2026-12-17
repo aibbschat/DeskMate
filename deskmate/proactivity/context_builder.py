@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -166,7 +167,11 @@ def build_perception_context(
         active_window=window_info,
         active_file_content=file_content,
         recent_files=get_recent_file_changes(workspace),
-        clipboard=get_clipboard_preview(),
+        clipboard=(
+            get_clipboard_preview()
+            if os.environ.get("DESKMATE_PROACTIVE_CLIPBOARD", "1") != "0"
+            else ""
+        ),
         calendar=get_calendar_summary(),
     )
 
