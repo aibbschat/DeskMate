@@ -40,8 +40,12 @@ else
   say "启动 openworker-server（${SERVER_PORT}）…"
   # PYTHONPATH 必须指向本仓库：共享 .venv 的 console script 默认会 import 到
   # 上游 ~/workspace/openworker/coworker（没有 DSH 双写与 P5 逻辑）。
-  nohup env PYTHONPATH="$ROOT" "$SERVER_BIN" --cwd "$ROOT" --port "$SERVER_PORT" \
-    >>"$LOG_DIR/openworker-server.log" 2>&1 </dev/null &
+  # 用 xiaojie_detach.py（start_new_session）而不是 nohup：nohup 只挡 SIGHUP，
+  # 挡不住“父进程退出/进程组被杀”连坐（12-17 14:19 OpenCode 退出把从它 shell
+  # 起的 openworker-server 一起带走，主动 tick 停了 5 小时）。
+  "$PY" "$ROOT/scripts/xiaojie_detach.py" "$LOG_DIR/openworker-server.log" -- \
+    env PYTHONPATH="$ROOT" "$SERVER_BIN" --cwd "$ROOT" --port "$SERVER_PORT" \
+    >/dev/null || die "openworker-server 拉不起来"
   ok=0
   for i in $(seq 1 40); do
     if port_up "$SERVER_PORT"; then ok=1; break; fi
@@ -61,8 +65,9 @@ if port_up "$DSH_PORT"; then
   say "DSH web 已在 ${DSH_PORT}"
 else
   say "启动 DSH web（${DSH_PORT}）…"
-  nohup "$ROOT/scripts/xiaojie_dsh.sh" --no-serve --port "$DSH_PORT" --no-open \
-    >>"$DSH_LOG" 2>&1 </dev/null &
+  "$PY" "$ROOT/scripts/xiaojie_detach.py" "$DSH_LOG" -- \
+    "$ROOT/scripts/xiaojie_dsh.sh" --no-serve --port "$DSH_PORT" --no-open \
+    >/dev/null || die "DSH web 拉不起来"
   ok=0
   for i in $(seq 1 60); do
     if port_up "$DSH_PORT"; then ok=1; break; fi

@@ -50,6 +50,19 @@ cd ~/workspace/openworker-brain
   `status=active`、`trigger={"type":"cron","cron":"55 23 * * *","tz":"Asia/Shanghai"}`、
   `next_due_at` = 2026-12-17 23:55、`run_count=0`）。要停就把它改成 paused，别删脚本。
 
+### 服务拉起：别再被父进程连坐（2026-12-17 晚）
+
+- 事故：`openworker-server` 08:22 是从 OpenCode 的 shell 里起的（OpenCode
+  `opencode-cli serve --service` 07:57:58 启动）→ 14:19 用户退出 OpenCode，
+  SIGTERM 顺着子进程一起收走 → 主动 tick 停了 5 小时；聊天走 DSH（独立进程）
+  不受影响。`nohup` 只挡 SIGHUP，挡不住父进程/进程组被杀。
+- 修法：`scripts/xiaojie_detach.py <logfile> -- <cmd…>` 用 `start_new_session=True`
+  拉起（macOS 没有 setsid 命令）；`xiaojie_up.sh` 起 openworker-server 与 DSH web
+  都改走它。验证：重启后两进程 `PPID=1 / PGID=PID`（各自独立会话/进程组），
+  tick 19:37:57 恢复。
+- DSH 的 token URL 不随重启变（仍是 `http://127.0.0.1:18400/?token=Wrj4…`），
+  旧标签页刷新即可。
+
 ## 台账
 
 | 日期 | 角色 | task / human / other | 非任务占比 | said | judge 解析失败 | B1 | B2 | B3 | B4 | B5 | 备注 |
