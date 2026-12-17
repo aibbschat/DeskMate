@@ -215,4 +215,14 @@ def judge_proactive_action(
 请根据以上信息判断是否需要主动帮助。输出严格的 JSON。"""
 
     response = _call_llm(prompt, model=model)
-    return _parse_judgment(response)
+    result = _parse_judgment(response)
+    if result.suggestion_type == "parse_error":
+        # 解析失败多半是被 max_tokens 截断（P5 给输出加了 evidence，回复变长）。
+        # 「空返回」已有加大预算重试一次的路子（见 _call_llm），截断这条以前没有 ——
+        # 一次已经跑完的判断就这么白丢了。这里同样重试一次，仍解析不出才算真失败。
+        retry = _call_llm(prompt, model=model, max_tokens=4000)
+        if (retry or "").strip():
+            retried = _parse_judgment(retry)
+            if retried.suggestion_type != "parse_error":
+                return retried
+    return result
