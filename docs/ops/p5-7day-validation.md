@@ -31,6 +31,17 @@ cd ~/workspace/openworker-brain
 
 （文本版不加 `--json`，用于肉眼读直方图与「[说了]」逐条依据。）
 
+### 定时采集（2026-12-17 补上）
+
+- `scripts/p5_snapshot.py` 扫窗口逐天补缺失快照（已有文件不覆盖，`--force` 才重写），
+  只读、不调 LLM。定时任务每天 23:55（Asia/Shanghai）跑一次：
+  ```bash
+  cd ~/workspace/openworker-brain && .venv/bin/python scripts/p5_snapshot.py --end "$(date +%F)"
+  ```
+- 心跳 JSON 里 tick/judge 只有「当天」一份，隔天会被覆盖：所以补采只能补台账原文与
+  人的触发源，**tick/judge 必须在当天 23:55 的快照里**。漏跑那天的 heartbeat 记 0，
+  台账/B1 仍有效（分母是台账条目）。
+
 ## 台账
 
 | 日期 | 角色 | task / human / other | 非任务占比 | said | judge 解析失败 | B1 | B2 | B3 | B4 | B5 | 备注 |
