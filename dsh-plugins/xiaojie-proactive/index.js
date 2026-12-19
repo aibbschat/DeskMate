@@ -27,20 +27,17 @@
 //
 // 这是原型：offset 未持久化（重启会从文件末尾重新对齐，不补历史）。
 
-import {
-  appendFileSync,
-  closeSync,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname } from "node:path";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import {
+  filterUndelivered,
+  mergeFresh,
+  parseItems,
+  readDeliveredIds,
+  readNewLines,
+  recordNudgeReceipt,
+  selectFresh,
+  writeQueue,
+} from "./queue.js";
 
 const name = "xiaojie-proactive";
 
@@ -51,67 +48,9 @@ const DEFAULT_QUEUE = `${process.env.HOME}/.cache/xiaojie-lab/proactive-queue.js
 // xiaojie-writing 的 commitment_nudge 直投队列、不走台账；投递成功后在这里补一行
 // 送达回执，供 Python 侧 B1 统计与每日配额按「真正送达」计入（2026-12-17 补）。
 const DEFAULT_RECEIPT = `${process.env.DESKMATE_DIR || `${process.env.HOME}/.deskmate`}/proactive_nudge_receipts.jsonl`;
-
-const pad2 = (n) => String(n).padStart(2, "0");
-
-/** 本地时间戳 YYYY-MM-DDTHH:MM:SS（与台账 delivered_at 同格式，不用 UTC）。 */
-function localTimestamp(ms = Date.now()) {
-  const d = new Date(ms);
-  return (
-    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
-    `T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
-  );
-}
-
-/** 一条 commitment_nudge 送达回执（纯函数，便于单测）。 */
-function buildNudgeReceipt(item, summary, nowMs = Date.now()) {
-  const ts = localTimestamp(nowMs);
-  const kind = String(item?.kind ?? "");
-  return {
-    id: `nudge:${kind}:${item?.created_at ?? nowMs}`,
-    delivered_at: ts,
-    created_at: ts,
-    source: "xiaojie-proactive",
-    kind,
-    content: String(summary ?? item?.summary ?? ""),
-    evidence: String(item?.evidence ?? "writing/commitments.json"),
-  };
-}
-
-/** 只给 commitment_nudge 写送达回执；目录不存在则建，写失败不影响投递。 */
-function recordNudgeReceipt(path, item, summary, nowMs = Date.now()) {
-  if (String(item?.kind ?? "") !== "commitment_nudge") return null;
-  const receipt = buildNudgeReceipt(item, summary, nowMs);
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, `${JSON.stringify(receipt)}\n`, "utf8");
-  } catch {
-    return null;
-  }
-  return receipt;
-}
-
-function readNewLines(path, offset) {
-  if (!existsSync(path)) return { lines: [], offset };
-  const fd = openSync(path, "r");
-  try {
-    const size = fstatSync(fd).size;
-    if (size <= offset) return { lines: [], offset: size < offset ? 0 : offset };
-    const buf = Buffer.alloc(size - offset);
-    readSync(fd, buf, 0, buf.length, offset);
-    const text = buf.toString("utf8");
-    // 只消费完整行，最后一段不完整的留到下次（offset 停在这个边界）。
-    const lastNl = text.lastIndexOf("\n");
-    if (lastNl === -1) return { lines: [], offset };
-    const complete = text.slice(0, lastNl);
-    return {
-      lines: complete.split("\n").filter((l) => l.trim()),
-      offset: offset + Buffer.byteLength(complete + "\n", "utf8"),
-    };
-  } finally {
-    closeSync(fd);
-  }
-}
+// 主动性最小闭环 v0.3.1（Muse）：muse_gap 的实际送达回执单独一份，Python 慢循环
+// 据此把台账 queued 记成 delivered（每日上限/3 天冷却按真实送达算）。
+const DEFAULT_MUSE_RECEIPT = `${process.env.DESKMATE_DIR || `${process.env.HOME}/.deskmate`}/proactive_muse_receipts.jsonl`;
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -120,6 +59,7 @@ function readNewLines(path, offset) {
 function apply(ctx, config = {}) {
   const queuePath = config.queuePath || DEFAULT_QUEUE;
   const receiptPath = config.receiptPath || DEFAULT_RECEIPT;
+  const museReceiptPath = config.museReceiptPath || DEFAULT_MUSE_RECEIPT;
   const intervalMs = config.intervalMs || 2000;
   let offset = 0;
 
@@ -127,13 +67,21 @@ function apply(ctx, config = {}) {
 
   const describe = (a) => `${a.session?.id ?? a.id}(${a.status ?? "?"})`;
   const pickAgent = () => {
-    const roots = ctx.agents.roots();
+    // DSH 0.3 removed AgentRegistry.roots(); list() returns all live agents in
+    // registration order (same last-created heuristic as before).
+    const agents = typeof ctx.agents.list === "function" ? ctx.agents.list() : ctx.agents.roots();
     if (config.targetSessionId) {
-      return roots.find((a) => String(a.session?.id ?? a.id) === config.targetSessionId);
+      const pinned = agents.find((a) => String(a.session?.id ?? a.id) === config.targetSessionId);
+      // 钉死的会话（以后是「主动建议」专用窗口）开着就优先投它；没开时不能把消息
+      // 攒到 TTL 过期，退回界面当前会话，至少保证说得出来。
+      if (pinned) return pinned;
     }
-    // 取最近创建的那个：新建会话后 roots 里可能有多个，roots[0] 不一定是当前界面上的。
-    return roots[roots.length - 1];
+    // 取最近创建的那个：新建会话后 agents 里可能有多个，agents[0] 不一定是当前界面上的。
+    return agents[agents.length - 1];
   };
+
+  // 回执是唯一的持久事实：插件重载/重启后 offset 归零，靠它挡住重复投递。
+  const deliveredIds = () => readDeliveredIds([receiptPath, museReceiptPath]);
 
   const tick = () => {
     const read = readNewLines(queuePath, offset);
@@ -142,10 +90,11 @@ function apply(ctx, config = {}) {
     if (!agent) {
       // 无 session：把已消费前缀与过期项摘掉，只把 TTL 内的写回文件攒着；
       // offset 归零，回来那次从文件头读，合并成一条投递。
-      const picked = selectFresh(parseItems(read.lines, log), Date.now(), {
-        max: Math.max(1, read.lines.length),
-        ttlS: config.ttlS,
-      });
+      const picked = selectFresh(
+        filterUndelivered(parseItems(read.lines, log), deliveredIds()), Date.now(), {
+          max: Math.max(1, read.lines.length),
+          ttlS: config.ttlS,
+        });
       const kept = picked.fresh || [];
       writeQueue(queuePath, kept);
       offset = 0;
@@ -154,7 +103,7 @@ function apply(ctx, config = {}) {
       return;
     }
     offset = read.offset;
-    const items = parseItems(read.lines, log);
+    const items = filterUndelivered(parseItems(read.lines, log), deliveredIds());
     const picked = selectFresh(items, Date.now(), {
       max: Math.max(1, items.length),
       ttlS: config.ttlS,
@@ -184,8 +133,11 @@ function apply(ctx, config = {}) {
         }),
       );
       // 真正投进会话后才写回执（队列里攒着没说是不能算「说了」的）。
-      if (String(item.kind ?? "") === "commitment_nudge") {
+      const itemKind = String(item.kind ?? "");
+      if (itemKind === "commitment_nudge") {
         recordNudgeReceipt(receiptPath, item, summary, Date.now());
+      } else if (itemKind === "muse_gap") {
+        recordNudgeReceipt(museReceiptPath, item, summary, Date.now());
       }
       const age = Number.isFinite(Number(item.created_at))
         ? `${Math.round(Date.now() / 1000 - Number(item.created_at))}s 前判定`
@@ -205,160 +157,22 @@ function apply(ctx, config = {}) {
   // 不做「对齐到文件末尾」：那会让先写队列、后挂插件的那条被静默跳过
   // （组件挂载顺序不是我们能控制的）。历史条目由 TTL 兜——过期的在 selectFresh 里丢，
   // 所以从 0 开始读也不会把几天前的话倒出来。
-  log(`watching ${queuePath}; nudge receipts -> ${receiptPath}`);
+  log(`watching ${queuePath}; nudge receipts -> ${receiptPath}; muse receipts -> ${museReceiptPath}`);
+  log(`targetSessionId=${config.targetSessionId || "-"}（专用窗口没开时退回界面当前会话）`);
 }
 
-/** 解析队列行；坏行跳过并记一行日志。 */
-function parseItems(lines, log) {
-  const out = [];
-  for (const line of lines) {
-    try {
-      out.push(JSON.parse(line));
-    } catch {
-      log(`跳过坏行: ${line.slice(0, 80)}`);
-    }
-  }
-  return out;
-}
-
-/** 原子重写队列文件（只保留要攒着的条目）。 */
-function writeQueue(path, items) {
-  const body = items.length ? `${items.map((it) => JSON.stringify(it)).join("\n")}\n` : "";
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, body, "utf8");
-  renameSync(tmp, path);
-}
-
-/** 回来时把攒着的多条揉成一条（不逐条倒、不列清单）。 */
-function mergeFresh(items) {
-  if (!items || items.length === 0) return null;
-  if (items.length === 1) return items[0];
-  const latest = items[items.length - 1];
-  const blocks = items.map((it, i) => {
-    const ctx = String(it.context || "").trim();
-    return `${i + 1}. ${String(it.summary || it.text || "").slice(0, 120)}${ctx ? `\n${ctx}` : ""}`;
-  });
-  return {
-    ...latest,
-    context:
-      `你之前没开界面时攒下了 ${items.length} 件想主动说的事。请把它们揉成一条自然的话，` +
-      `只挑最近/最值得的一件先说，其余能带一句就带一句，别列清单、别全倒出来：\n\n` +
-      blocks.join("\n\n"),
-    merged_count: items.length,
-  };
-}
-
-/**
- * 从一批队列项里挑出这次真正该投的那一条。
- *
- * 纯函数，不碰 ctx / 文件，便于单测。三条规则按顺序：
- *   1. 没有 text 的丢掉（坏行）；
- *   2. expire_at 已过 → 过期，丢弃；
- *   3. 还剩多条 → 只留**最新**一条，其余记积压丢弃。
- *
- * expire_at 缺省视为不过期：手写调试项不必带时间戳。
- *
- * @param {unknown[]} items 已 JSON.parse 的队列项
- * @param {number} nowMs   Date.now()
- * @param {{max?: number}} [opts]
- * @returns {{deliver: any|null, stale: number, backlog: number, invalid: number}}
- */
-function selectFresh(items, nowMs, opts = {}) {
-  const max = Math.max(1, opts.max ?? 1);
-  const nowSec = nowMs / 1000;
-  const fallbackTtl = Number.isFinite(opts.ttlS) ? opts.ttlS : 900;
-  let invalid = 0;
-  let stale = 0;
-  const fresh = [];
-  for (const item of items) {
-    if (!item || typeof item !== "object") {
-      invalid += 1;
-      continue;
-    }
-    if (!String(item.text ?? "").trim()) {
-      invalid += 1;
-      continue;
-    }
-    // 优先用生产者给的 expire_at；只给了 created_at 的按默认 TTL 推算。
-    // 两者都没有（手写调试项）才视为不过期。
-    let expire = Number(item.expire_at);
-    if (!Number.isFinite(expire)) {
-      const created = Number(item.created_at);
-      expire = Number.isFinite(created) ? created + fallbackTtl : NaN;
-    }
-    if (Number.isFinite(expire) && nowSec > expire) {
-      stale += 1;
-      continue;
-    }
-    fresh.push(item);
-  }
-  if (fresh.length <= max) {
-    return { deliver: fresh[0] ?? null, stale, backlog: 0, invalid, fresh };
-  }
-  // 多的那几条不是「晚点再说」，是上游开得太密。留最新一条，其余记积压。
-  return {
-    deliver: fresh[fresh.length - 1],
-    stale,
-    backlog: fresh.length - max,
-    invalid,
-    fresh,
-  };
-}
-
-/**
- * 没有打开的 session 时，把过期的条目从队列文件里摘掉。
- *
- * 为什么需要：界面不开的时候建议会一直攒着，如果只「不投递、不推进 offset」，
- * 文件会无限长，而它们全都已经是过期项。这里保留 TTL 内的（等他回来还说得出），
- * 丢掉过期的（再说就是撒谎），并返回新的文件字节数供 offset 对齐。
- *
- * 写法是 tmp + rename：投递方可能同时追加，半截文件比丢几条更糟。
- *
- * @param {string} path
- * @param {number} nowMs
- * @returns {{kept: number, dropped: number, bytes: number}}
- */
-function pruneStale(path, nowMs) {
-  if (!existsSync(path)) return { kept: 0, dropped: 0, bytes: 0 };
-  const raw = readFileSync(path, "utf8");
-  const nowSec = nowMs / 1000;
-  const kept = [];
-  let dropped = 0;
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    let item;
-    try {
-      item = JSON.parse(line);
-    } catch {
-      dropped += 1; // 坏行留着只会每次都被跳过，直接清掉
-      continue;
-    }
-    const expire = Number(item?.expire_at);
-    if (Number.isFinite(expire) && nowSec > expire) {
-      dropped += 1;
-      continue;
-    }
-    kept.push(line);
-  }
-  if (dropped === 0) {
-    return { kept: kept.length, dropped: 0, bytes: Buffer.byteLength(raw, "utf8") };
-  }
-  const body = kept.length ? kept.join("\n") + "\n" : "";
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, body, "utf8");
-  renameSync(tmp, path);
-  return { kept: kept.length, dropped, bytes: Buffer.byteLength(body, "utf8") };
-}
-
+export { apply, inject, name };
 export {
-  apply,
   buildNudgeReceipt,
-  inject,
-  name,
+  filterUndelivered,
+  localTimestamp,
   mergeFresh,
-  readNewLines,
+  parseItems,
   pruneStale,
+  readDeliveredIds,
+  readNewLines,
+  receiptKey,
   recordNudgeReceipt,
   selectFresh,
   writeQueue,
-};
+} from "./queue.js";

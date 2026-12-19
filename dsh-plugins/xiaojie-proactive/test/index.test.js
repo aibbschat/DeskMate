@@ -9,8 +9,27 @@ import { join } from "node:path";
 
 import { mergeFresh, pruneStale, selectFresh, writeQueue } from "../index.js";
 import { buildNudgeReceipt, recordNudgeReceipt } from "../index.js";
+import { filterUndelivered, readDeliveredIds, receiptKey } from "../index.js";
 
 const NOW = 1_700_000_000_000; // ms
+
+// 插件重载/DSH 重启后 offset 归零，TTL 内那条会被重读；回执是唯一持久事实。
+test("已送达的队列项不会被重复投递", () => {
+  const dir = mkdtempSync(join(tmpdir(), "xj-receipts-"));
+  const p = join(dir, "muse_receipts.jsonl");
+  const fresh = item({ kind: "muse_gap", created_at: NOW / 1000,
+                       queue_id: "muse:g1:1", expire_at: NOW / 1000 + 60 });
+  const rcpt = buildNudgeReceipt(fresh, "一句话", NOW);
+  assert.equal(receiptKey(fresh), rcpt.id);
+  writeFileSync(p, JSON.stringify(rcpt) + "\n", "utf8");
+  const ids = readDeliveredIds([p]);
+  assert.equal(ids.size, 1);
+  assert.equal(filterUndelivered([fresh], ids).length, 0);
+  // 另一条（不同 created_at）照常可投
+  const other = item({ kind: "muse_gap", created_at: NOW / 1000 + 1,
+                       queue_id: "muse:g2:2", expire_at: NOW / 1000 + 60 });
+  assert.equal(filterUndelivered([fresh, other], ids).length, 1);
+});
 
 function item(over = {}) {
   return { text: "[PROACTIVE] 说一句", summary: "一句话", ...over };
@@ -105,6 +124,21 @@ test("commitment_nudge 送达回执：本地时间戳、只给 nudge 落盘", ()
   const parsed = JSON.parse(lines[0]);
   assert.equal(parsed.kind, "commitment_nudge");
   assert.equal(parsed.delivered_at, "2026-12-17T08:11:05");
+});
+
+test("muse_gap 送达回执：带 gap_id/queue_id，与 nudge 分流", () => {
+  const nowMs = new Date(2026, 11, 19, 14, 0, 0).getTime();
+  const item = {
+    kind: "muse_gap", gap_id: "g-abc", queue_id: "muse:g-abc:1",
+    evidence: "https://www.xs91.com/column/jc/x", summary: "专栏配图还空着",
+  };
+  const receipt = buildNudgeReceipt(item, item.summary, nowMs);
+  assert.equal(receipt.kind, "muse_gap");
+  assert.equal(receipt.gap_id, "g-abc");
+  assert.equal(receipt.queue_id, "muse:g-abc:1");
+  const dir = mkdtempSync(join(tmpdir(), "proactive-muse-receipt-"));
+  const saved = recordNudgeReceipt(join(dir, "muse.jsonl"), item, item.summary, nowMs);
+  assert.ok(saved);
 });
 
 // -- pruneStale：没有 session 时不让文件无限长 ---------------------------------
