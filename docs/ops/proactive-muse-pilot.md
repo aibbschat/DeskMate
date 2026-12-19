@@ -34,8 +34,24 @@
 
 ## 试点期执行方式
 
-- 慢循环：**手动触发**，每天 1–2 次 `./.venv/bin/python scripts/proactive_muse.py run`
-  （试点期先 `--dry-run` 看候选/门控，再去掉 `--dry-run` 投递）。
+- 慢循环（**云端自动，不用手动触发**）：systemd `xiaojie-muse.timer`
+  （`*-*-* 08..23:20:00`）每小时 :20 拉起 `xiaojie-muse.service` →
+  `scripts/proactive_muse.py run`（openworker 用户，env 带 `HOME`/`DESKMATE_DIR`/
+  `PATH` 含 `/opt/xiaojie/node/bin`），日志 `~/.cache/xiaojie-lab/logs/muse-cron.log`。
+  service 跑完即 `inactive` 属正常。
+- 说出口：`xiaojie-dsh` 常驻，`xiaojie-proactive` 插件每 20s 读队列，投到
+  `mount.patch.yml` 钉死的 `session-4faafc8d-…`。
+- 额度：`daily_cap=2`（只数 `muse_gap` 回执）。用满后每小时仍跑代码复跑与台账，
+  但不再入队；次日 08:20 归零。
+- 并行的执行汇报（不占 Muse 额度、记账分两栏）：DSH schedule 8:30/12:30/20:30
+  小红书热点扫描、21:30 数据复盘，注入 `user/message src=schedule`。
+- **人只做三件事**：① 不手动补跑、不点按钮；② 看到她主动说的话就真实回应
+  （尤其「你说过了」「别烦」「这不对」「你怎么知道的」）——A2/A4/A5 全靠真实反应，
+  不能由开发侧代造；③ 副作用（发布/删除/付款）仍由萧哥批准。
+- **每天收数**：台账 `delivered/queued/batched/deferred`、回执、会话里助手原话、
+  schedule `deliveryHistory`，写进下面 Day 记录；3 天后给 A1–A6 判断。
+- 想临时看门控而不投递：`python scripts/proactive_muse.py run --dry-run`
+  （不抓外网、不生图、不写队列/台账）。手动补跑属诊断动作，不算试点数据。
 - 首次 dry-run（10:14）：20 条候选全部被时机门控拦下（`会话刚开始/还在跑，未到空闲阈值`——
   DSH 重启后会话文件 mtime 刷新，保守等 10 分钟空闲；无写入、无外部调用）。预计 10:22 后放行。
 - 每次运行后检查：
@@ -159,4 +175,5 @@
 
 - 恢复旧 P5：改回 `DESKMATE_PROACTIVE_BACKGROUND=1` 并重启 openworker-server
   （备份：`~/.config/coworker/.env.bak-20261219-101226`）。
-- 停新闭环：停止手动运行 `scripts/proactive_muse.py run`；已入队未送达项由 TTL 自然过期。
+- 停新闭环：`sudo systemctl stop xiaojie-muse.timer`（并 `disable` 防开机自启）；
+  已入队未送达项由 TTL 自然过期。
