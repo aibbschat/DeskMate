@@ -128,6 +128,33 @@
 - 验证：`pytest tests/test_proactive_muse_loop.py` 25/25；`node --test test/index.test.js`
   20/20；`node --check` / `py_compile`（云端）通过。commit `35b102fc`。
 
+## 试点边界：这轮验的是「说出口」，不是主动性系统（2026-12-19 定调）
+
+萧哥定调：现在实验的是一个独立的、**人工驱动**的系统；主动性建议还没有系统化。
+小红书运营是另一块东西，没接进来；**临时给它加 E2 检查项没有意义**——那等于再替
+一个任务想好一条该说什么，还是人工驱动，只是第 5 项检查表。
+
+现状是三条各自人工接的线，都是「人先想好说什么/什么时候说，机器照着念」：
+
+| 线 | 想法从哪来 | 时机谁定 | 通道 |
+|---|---|---|---|
+| `deskmate/proactivity/muse_loop.py` | 人写 E2 检查表（`gap_checks.REGISTRY` 4 项写作营专栏）+ 人写承诺台账 | 人定 `SpeakThresholds`（2 条/天、3 天冷却、10 分钟空闲、安静时段） | `xiaojie-proactive` 队列 |
+| `dsh-plugins/xiaojie-writing` | 人写 `writing/commitments.json`；`buildNudgeItem` 写死输出模板「下面四层都要说到、缺一不可：承诺／事实／原因／卡点」 | 人写 `remind_from`/`due` + 每日 marker 文件 | 直接 `appendFileSync` 到同一队列，**绕过全部门控** |
+| DSH `schedule`（小红书运营） | 人写整段 prompt（含切入点建议、问他要不要删） | 人写 rrule 8:30/12:30/20:30/21:30 | 注入 `user/message src=schedule` |
+
+**这轮真正的资产**（任务无关）：`xiaojie-proactive` 队列 + 回执 + 去重 +
+`SpeakThresholds` 统一门控 + 台账。即「说出口」这一层。
+
+**缺的是想法产生层**：任务执行时 LLM 自己冒出的判断（「养老这条连续两轮在榜你没圈题」、
+「曝光高互动低是壳不行」、「稿子卡在方也行的伤那一步」）目前只活在会话上下文里，
+任务结束就没了——不落盘、不带证据、不进复跑、不受统一门控。系统化 = 让所有任务把
+「我想说的」写成带证据、带来源任务、带产物类型的候选，进同一个池，再接统一复跑与
+门控，最后由现有队列说出口；检查表降格为可选验证器，不是想法来源。红线不变：
+副作用（发布/删除/付款）永远人批准，A 级产物只落本地，复跑 fail-closed。
+
+**本轮动作**：试点按原样跑完 3 天收「说出口」层数据；**不再加 E2 检查项**，
+小红书不临时接入。A1–A6 这张表不能当作「主动性系统已完成」的证据。
+
 ## 回滚
 
 - 恢复旧 P5：改回 `DESKMATE_PROACTIVE_BACKGROUND=1` 并重启 openworker-server
